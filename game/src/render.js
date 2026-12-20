@@ -1,14 +1,20 @@
-// render.js — bright midday arctic, drawn on canvas 2D with a hand-rolled
-// perspective projector: snow-island terrain mesh, teal sea, icebergs,
-// red-roof research stations, a striped lighthouse, glowing target rings,
-// ice runways with approach lights, and the orange-and-white Albatross big
-// in frame. Everything is procedural; there are no image assets.
+// render.js — bright midday arctic (plus the storm front and the aurora
+// night), drawn on canvas 2D with a hand-rolled perspective projector:
+// snow-island terrain mesh, teal sea, icebergs, red-roof research stations,
+// a striped lighthouse, glowing target rings, ice runways with approach
+// lights, the icebreaker Sisu, beluga whale pods, named-landmark labels and
+// the orange-and-white Albatross big in frame. Everything is procedural;
+// there are no image assets.
 import { clamp, lerp, mixRgb, shadeRgb, cssRgb, hexRgb, hash2, valueNoise, DEG } from './util.js';
 import {
   STATIONS, BUILDINGS, ICEBERGS, ICE_FLOES, PRESSURE_RIDGES, CLOUDS,
   terrainHeight, groundHeight, runwayFrame, RUNWAY_LENGTH, RUNWAY_WIDTH, RUNWAY_ELEV,
 } from './world.js';
 import { WEATHERS } from './modes.js';
+import {
+  STORM_FRONT, stormTurbulenceAt, lightningFlashAt, icebreakerWakePoints,
+  auroraRibbonPoint, NAMED_LANDMARKS, WHALE_PODS, whalePodPositions,
+} from './expeditions.js';
 
 // ---- camera ---------------------------------------------------------------
 export function makeCamera(G, W, H) {
@@ -55,6 +61,15 @@ const SKIES = {
   clear:  { top: [86, 156, 219], mid: [168, 210, 240], horizon: [232, 244, 250] },
   squall: { top: [110, 138, 168], mid: [176, 198, 216], horizon: [228, 238, 244] },
   fog:    { top: [188, 206, 220], mid: [218, 231, 238], horizon: [240, 246, 248] },
+  storm:  { top: [38, 52, 72], mid: [78, 96, 116], horizon: [150, 166, 180] },
+  aurora: { top: [6, 14, 38], mid: [14, 34, 66], horizon: [38, 78, 104] },
+};
+// How much each weather dims the world (night + storm read darker, the
+// floodlit strips and gold rings then pop against it).
+const WEATHER_SHADE = { clear: 0, squall: 0.10, fog: 0.04, storm: 0.34, aurora: 0.52 };
+const shadeForWeather = (G, color) => {
+  const shade = WEATHER_SHADE[G.weather] || 0;
+  return shade ? mixRgb(color, G.weather === 'aurora' ? [18, 38, 66] : [52, 66, 82], shade) : color;
 };
 function drawSky(ctx, G, cam) {
   const sky = SKIES[G.weather] || SKIES.clear;
@@ -64,10 +79,12 @@ function drawSky(ctx, G, cam) {
   grad.addColorStop(1, cssRgb(sky.horizon));
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, cam.W, cam.H);
+  if (G.weather === 'aurora') drawStarfieldAndAurora(ctx, G, cam);
+  if (G.weather === 'storm') drawStormSkyGlow(ctx, G, cam);
   // Sun: high and bright, fixed in the south-east sky.
   const sunDir = { x: cam.x + Math.sin(140 * DEG) * 9000, y: cam.y + Math.cos(140 * DEG) * 9000, z: cam.z + 5200 };
   const sun = projectPoint(cam, sunDir.x, sunDir.y, sunDir.z);
-  if (sun && G.weather !== 'fog') {
+  if (sun && G.weather !== 'fog' && G.weather !== 'aurora' && G.weather !== 'storm') {
     const glow = ctx.createRadialGradient(sun.x, sun.y, 4, sun.x, sun.y, 190);
     glow.addColorStop(0, 'rgba(255,252,230,0.95)');
     glow.addColorStop(0.18, 'rgba(255,246,200,0.55)');
@@ -77,6 +94,70 @@ function drawSky(ctx, G, cam) {
     ctx.fillStyle = '#fffbe8';
     ctx.beginPath(); ctx.arc(sun.x, sun.y, 26, 0, Math.PI * 2); ctx.fill();
   }
+}
+
+// 🌌 Aurora night sky: starfield, a pale moon and three dancing ribbons of
+// green-violet light curtaining across the northern sky.
+function drawStarfieldAndAurora(ctx, G, cam) {
+  for (let i = 0; i < 220; i++) {
+    const sx = hash2(i, 17.3) * cam.W;
+    const sy = hash2(4.1, i) * cam.H * 0.62;
+    const twinkle = 0.45 + 0.55 * Math.abs(Math.sin(G.time * 1.6 + i * 2.7));
+    ctx.fillStyle = `rgba(235,245,255,${0.75 * twinkle})`;
+    const r = hash2(i, 9.9) > 0.92 ? 1.9 : 1.1;
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+  }
+  // Moon, high in the east.
+  const moonDir = { x: cam.x + Math.sin(105 * DEG) * 9000, y: cam.y + Math.cos(105 * DEG) * 9000, z: cam.z + 4600 };
+  const moon = projectPoint(cam, moonDir.x, moonDir.y, moonDir.z);
+  if (moon) {
+    const glow = ctx.createRadialGradient(moon.x, moon.y, 4, moon.x, moon.y, 120);
+    glow.addColorStop(0, 'rgba(220,235,255,0.5)');
+    glow.addColorStop(1, 'rgba(220,235,255,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(moon.x - 130, moon.y - 130, 260, 260);
+    ctx.fillStyle = '#eef4fb';
+    ctx.beginPath(); ctx.arc(moon.x, moon.y, 21, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(180,198,216,0.8)';
+    ctx.beginPath(); ctx.arc(moon.x - 7, moon.y - 5, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(moon.x + 8, moon.y + 7, 3.4, 0, Math.PI * 2); ctx.fill();
+  }
+  // Aurora ribbons: vertical light curtains with a bright lower edge.
+  const ribbonCols = [
+    ['rgba(64,255,170,', 'rgba(30,200,140,'],
+    ['rgba(90,240,200,', 'rgba(70,160,255,'],
+    ['rgba(190,120,255,', 'rgba(90,240,190,'],
+  ];
+  for (let ribbon = 0; ribbon < 3; ribbon++) {
+    const baseY = cam.H * (0.10 + ribbon * 0.085);
+    const height = cam.H * (0.30 - ribbon * 0.045);
+    const steps = 46;
+    for (let i = 0; i < steps; i++) {
+      const u = i / steps;
+      const p = auroraRibbonPoint(u, G.time, ribbon);
+      const x = u * cam.W;
+      const wSeg = cam.W / steps + 2;
+      const topY = baseY + (1 - p.lift) * cam.H * 0.10;
+      const grad = ctx.createLinearGradient(0, topY, 0, topY + height);
+      grad.addColorStop(0, `${ribbonCols[ribbon][1]}0)`);
+      grad.addColorStop(0.72, `${ribbonCols[ribbon][0]}${0.20 * p.brightness})`);
+      grad.addColorStop(0.94, `${ribbonCols[ribbon][0]}${0.52 * p.brightness})`);
+      grad.addColorStop(1, `${ribbonCols[ribbon][0]}0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, topY, wSeg, height);
+    }
+  }
+}
+// ⚡ Storm sky: a bruised glow where the lightning is working the front.
+function drawStormSkyGlow(ctx, G, cam) {
+  const flash = lightningFlashAt(G.time);
+  if (flash.brightness <= 0) return;
+  const gx = cam.W * (0.5 + flash.offset * 0.34);
+  const glow = ctx.createRadialGradient(gx, cam.H * 0.30, 10, gx, cam.H * 0.30, cam.W * 0.55);
+  glow.addColorStop(0, `rgba(210,225,255,${0.5 * flash.brightness})`);
+  glow.addColorStop(1, 'rgba(210,225,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, cam.W, cam.H * 0.75);
 }
 
 // ---- terrain mesh ---------------------------------------------------------
@@ -130,7 +211,8 @@ function drawTerrain(ctx, G, cam) {
   const fog = weather.fog;
   for (const q of quads) {
     const fogT = clamp((q.depth - viewR * 0.45) / (viewR * 0.55), 0, 1);
-    const col = fogT > 0 ? mixRgb(q.color, fog, fogT * fogT * 0.92) : q.color;
+    const shaded = shadeForWeather(G, q.color);
+    const col = fogT > 0 ? mixRgb(shaded, fog, fogT * fogT * 0.92) : shaded;
     ctx.fillStyle = cssRgb(col);
     ctx.beginPath();
     ctx.moveTo(q.a.p.x, q.a.p.y); ctx.lineTo(q.b.p.x, q.b.p.y);
@@ -256,7 +338,7 @@ function collectPolygons(G, cam) {
   }
   return { polys, push };
 }
-function drawPolygons(ctx, cam, polys, fogColor, viewR) {
+function drawPolygons(ctx, G, cam, polys, fogColor, viewR) {
   polys.sort((a, b) => b.depth - a.depth);
   for (const poly of polys) {
     const pts = [];
@@ -268,7 +350,8 @@ function drawPolygons(ctx, cam, polys, fogColor, viewR) {
     }
     if (!ok) continue;
     const fogT = clamp((poly.depth - viewR * 0.45) / (viewR * 0.55), 0, 1);
-    const col = fogT > 0 ? mixRgb(poly.color, fogColor, fogT * fogT * 0.92) : poly.color;
+    const shaded = shadeForWeather(G, poly.color);
+    const col = fogT > 0 ? mixRgb(shaded, fogColor, fogT * fogT * 0.92) : shaded;
     ctx.fillStyle = cssRgb(col, poly.alpha);
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -474,6 +557,20 @@ export function drawAircraft(ctx, G, W, H) {
     ctx.fillStyle = '#e8641c';
     ctx.fillRect(side > 0 ? 40 : -74, 100, 34, 4);
   }
+  // Landing-light cone in the storm and the aurora night.
+  if (G.weather === 'aurora' || G.weather === 'storm') {
+    const cone = ctx.createLinearGradient(0, -110, 0, -430);
+    cone.addColorStop(0, 'rgba(255,246,200,0.42)');
+    cone.addColorStop(1, 'rgba(255,246,200,0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(-14, -112); ctx.lineTo(-190, -430); ctx.lineTo(190, -430); ctx.lineTo(14, -112);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff6c8';
+    for (const side of [-1, 1]) {
+      ctx.beginPath(); ctx.arc(side * 118, -26, 6.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   // Beacon on the fin, pulsing red.
   if ((G.time * 1.1) % 1 < 0.18) {
     ctx.fillStyle = 'rgba(255,60,50,0.9)';
@@ -513,6 +610,237 @@ function drawCockpitCowling(ctx, G, W, H) {
     ctx.closePath(); ctx.fill();
   }
   ctx.restore();
+}
+
+// ⚡ The storm front itself: a wall of black cumulonimbus across the route,
+// anvils boiling on top, rain shafts underneath, lightning forking inside it.
+function drawStormFrontWall(ctx, G, cam) {
+  if (G.weather !== 'storm' && G.mode !== 'storm') return;
+  const h = STORM_FRONT.heading * DEG;
+  const rx = Math.cos(h), ry = -Math.sin(h); // across the front
+  const flash = lightningFlashAt(G.time);
+  // Cloud towers along the wall, far to near.
+  const towers = [];
+  for (let i = 0; i < 17; i++) {
+    const across = (i / 16 - 0.5) * STORM_FRONT.span;
+    const jitter = (hash2(i, 3.7) - 0.5) * 700;
+    const x = STORM_FRONT.cx + rx * across + Math.sin(h) * jitter;
+    const y = STORM_FRONT.cy + ry * across + Math.cos(h) * jitter;
+    const p = projectPoint(cam, x, y, 330 + hash2(8.1, i) * 300);
+    if (p) towers.push({ p, i, across });
+  }
+  towers.sort((a, b) => b.p.depth - a.p.depth);
+  for (const { p, i } of towers) {
+    const r = clamp(p.scale * (520 + hash2(i, 5.5) * 340), 30, 460);
+    const lit = flash.brightness * clamp(1 - Math.abs((i / 16 - 0.5) * 2 - flash.offset), 0, 1);
+    for (let puff = 0; puff < 6; puff++) {
+      const ox = (hash2(i * 7, puff) - 0.5) * r * 1.35;
+      const oy = (hash2(puff, i * 3) - 0.5) * r * 0.62 - puff * r * 0.10;
+      const pr = r * (0.42 + hash2(puff * 3, i) * 0.3);
+      const base = 44 + puff * 7 + lit * 120;
+      ctx.fillStyle = `rgba(${base | 0},${(base + 14) | 0},${(base + 30) | 0},0.88)`;
+      ctx.beginPath();
+      ctx.ellipse(p.x + ox, p.y + oy, pr, pr * 0.66, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Rain shaft under the tower.
+    const shaft = ctx.createLinearGradient(0, p.y, 0, p.y + r * 1.5);
+    shaft.addColorStop(0, 'rgba(120,145,168,0.34)');
+    shaft.addColorStop(1, 'rgba(120,145,168,0)');
+    ctx.fillStyle = shaft;
+    ctx.fillRect(p.x - r * 0.55, p.y + r * 0.2, r * 1.1, r * 1.35);
+  }
+  // Lightning fork inside the wall.
+  if (flash.brightness > 0.05) {
+    const across = flash.offset * STORM_FRONT.span * 0.5;
+    const bx = STORM_FRONT.cx + rx * across, by = STORM_FRONT.cy + ry * across;
+    const top = projectPoint(cam, bx, by, 980);
+    const bot = projectPoint(cam, bx + 60, by - 40, 30);
+    if (top && bot) {
+      ctx.strokeStyle = `rgba(235,242,255,${0.95 * flash.brightness})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      let px = top.x, py = top.y;
+      ctx.moveTo(px, py);
+      const rng = makeLightningRng(flash.slot);
+      for (let seg = 1; seg <= 7; seg++) {
+        const t = seg / 7;
+        px = lerp(top.x, bot.x, t) + (rng() - 0.5) * 46 * (1 - t * 0.5);
+        py = lerp(top.y, bot.y, t);
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(170,200,255,${0.45 * flash.brightness})`;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+    }
+  }
+}
+function makeLightningRng(seed) {
+  let s = (seed * 2654435761) >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+// 🚢 The icebreaker Sisu: red hull, white superstructure, floodlit deck,
+// broken-ice channel and foam wake astern, name board and escort bubble ring.
+function drawIcebreakerShip(ctx, G, cam) {
+  if (!G.escort) return;
+  const ship = G.escort.ship;
+  const centre = projectPoint(cam, ship.x, ship.y, 14);
+  if (!centre || centre.depth > 8000) return;
+  const h = ship.heading * DEG;
+  const fx = Math.sin(h), fy = Math.cos(h), rx = Math.cos(h), ry = -Math.sin(h);
+  const at = (along, lateral, z) => projectPoint(cam,
+    ship.x + fx * along + rx * lateral, ship.y + fy * along + ry * lateral, z);
+  const quad = (pts, fill) => {
+    if (pts.some((p) => !p)) return;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.closePath(); ctx.fill();
+  };
+  // Broken channel + foam wake astern.
+  for (const wake of icebreakerWakePoints(G.escort)) {
+    const p = projectPoint(cam, wake.x, wake.y, 1.4);
+    if (!p) continue;
+    ctx.fillStyle = `rgba(238,248,252,${0.34 * wake.fade})`;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, clamp(p.scale * wake.width * 0.55, 3, 52), clamp(p.scale * wake.width * 0.16, 2, 17), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Hull: icebreaking bow, red topsides, black boot-top.
+  quad([at(78, 0, 6), at(46, 17, 6), at(-72, 17, 6), at(-80, 0, 6), at(-72, -17, 6), at(46, -17, 6)], '#8e2f22');
+  quad([at(78, 0, 16), at(46, 17, 16), at(-72, 17, 16), at(-80, 0, 16), at(-72, -17, 16), at(46, -17, 16)], '#c63b2a');
+  quad([at(46, 17, 6), at(-72, 17, 6), at(-72, 17, 16), at(46, 17, 16)], '#a83224');
+  quad([at(-72, -17, 6), at(46, -17, 6), at(46, -17, 16), at(-72, -17, 16)], '#7e281c');
+  quad([at(70, 0, 17), at(40, 15, 17), at(-68, 15, 17), at(-74, 0, 17), at(-68, -15, 17), at(40, -15, 17)], '#e8e2d4'); // deck
+  // Superstructure, bridge windows, funnel, masts, deck crane, containers.
+  const block = (along, lateral, w, d, z0, z1, fill) => {
+    quad([at(along + w / 2, lateral - d / 2, z0), at(along + w / 2, lateral + d / 2, z0),
+          at(along + w / 2, lateral + d / 2, z1), at(along + w / 2, lateral - d / 2, z1)], fill);
+    quad([at(along - w / 2, lateral - d / 2, z1), at(along + w / 2, lateral - d / 2, z1),
+          at(along + w / 2, lateral + d / 2, z1), at(along - w / 2, lateral + d / 2, z1)], shadeCss(fill, 1.12));
+    quad([at(along - w / 2, lateral + d / 2, z0), at(along + w / 2, lateral + d / 2, z0),
+          at(along + w / 2, lateral + d / 2, z1), at(along - w / 2, lateral + d / 2, z1)], shadeCss(fill, 0.86));
+  };
+  block(6, 0, 44, 27, 17, 38, '#f4f1e8');
+  block(18, 0, 20, 29, 38, 52, '#fbf8f0'); // bridge deck
+  block(27.5, 0, 3, 25, 43, 50, '#1d3d52'); // bridge glass
+  block(-16, 0, 14, 13, 38, 62, '#e8641c'); // funnel
+  block(-16, 0, 14.5, 13.5, 57, 62, '#22303c');
+  block(-46, -7, 26, 12, 17, 27, '#1f8a9e'); // deck containers
+  block(-46, 8, 26, 11, 17, 25, '#f2b705');
+  block(44, 0, 16, 20, 17, 24, '#d8d2c2'); // foredeck gear
+  // Masts with floodlights + blinking beacon.
+  for (const along of [34, -30]) {
+    const base = at(along, 0, 30), top = at(along, 0, 76);
+    if (base && top) {
+      ctx.strokeStyle = '#3c4c5a'; ctx.lineWidth = clamp(base.scale * 1.6, 1.4, 4);
+      ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+      ctx.fillStyle = '#fff6d8';
+      ctx.beginPath(); ctx.arc(top.x, top.y, clamp(base.scale * 2.6, 2, 6), 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // Bow foam where she shoulders the ice aside.
+  for (const side of [-1, 1]) {
+    const p = at(66, side * 22, 2);
+    if (p) {
+      ctx.fillStyle = 'rgba(245,251,253,0.7)';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, clamp(p.scale * 15, 3, 30), clamp(p.scale * 5, 1.5, 10), side * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // Escort bubble ring on the ice + callsign label.
+  if (G.mode === 'escort' && G.escort.phase === 'escort') {
+    const ringPts = [];
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 40) * Math.PI * 2;
+      const p = projectPoint(cam, ship.x + Math.cos(a) * 430, ship.y + Math.sin(a) * 430, 3);
+      if (p) ringPts.push(p);
+    }
+    if (ringPts.length > 8) {
+      ctx.strokeStyle = G.escort.inBubble ? 'rgba(78,203,143,0.9)' : 'rgba(255,210,63,0.75)';
+      ctx.lineWidth = 3; ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ringPts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  if (centre.depth < 4200) {
+    ctx.font = '800 14px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    const label = '🚢 ICEBREAKER SISU';
+    const wLabel = ctx.measureText(label).width + 22;
+    ctx.fillStyle = 'rgba(14,38,52,0.72)';
+    ctx.beginPath(); ctx.roundRect(centre.x - wLabel / 2, centre.y - 86, wLabel, 24, 8); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, centre.x, centre.y - 73);
+  }
+}
+function shadeCss(hex, factor) {
+  const c = hexRgb(hex);
+  return cssRgb(shadeRgb(c, factor));
+}
+
+// 🐋 Beluga whale pods porpoising in the teal water, spouts catching the sun.
+function drawWhalePods(ctx, G, cam) {
+  for (const pod of WHALE_PODS) {
+    if (Math.hypot(pod.cx - cam.x, pod.cy - cam.y) > 5200) continue;
+    for (const whale of whalePodPositions(pod, G.time)) {
+      if (!whale.inWater || whale.surface < 0.25) continue;
+      const p = projectPoint(cam, whale.x, whale.y, 1.5);
+      if (!p || p.depth > 4600) continue;
+      const s = clamp(p.scale * 13, 2.5, 30);
+      ctx.fillStyle = 'rgba(246,250,252,0.95)'; // beluga white back
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, s, s * 0.34 * whale.surface + 1.5, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(190,225,240,0.7)'; // foam ring
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 2, s * 1.35, s * 0.30, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (whale.spouting) { // spout plume
+        ctx.fillStyle = 'rgba(240,250,253,0.8)';
+        for (let i = 0; i < 5; i++) {
+          ctx.beginPath();
+          ctx.arc(p.x + (hash2(i, whale.x) - 0.5) * s * 0.7, p.y - s * (0.55 + i * 0.30),
+            s * (0.16 + i * 0.05), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+}
+
+// Named labels floating over stations and landmarks (chart come to life).
+function drawStationAndLandmarkLabels(ctx, G, cam) {
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const st of STATIONS) {
+    const dist = Math.hypot(st.x - cam.x, st.y - cam.y);
+    if (dist > 5600 || dist < 500) continue;
+    const p = projectPoint(cam, st.x, st.y, groundHeight(st.x, st.y) + 190);
+    if (!p || p.x < 110 || p.x > cam.W - 150 || p.y < 40 || p.y > cam.H - 150) continue;
+    const isDest = G.destStation && st.id === G.destStation.id;
+    ctx.font = '800 13px system-ui, sans-serif';
+    const label = `${isDest ? '▼ ' : ''}${st.name.toUpperCase()}`;
+    const wLabel = ctx.measureText(label).width + 20;
+    ctx.fillStyle = isDest ? 'rgba(168,67,15,0.88)' : 'rgba(14,38,52,0.62)';
+    ctx.beginPath(); ctx.roundRect(p.x - wLabel / 2, p.y - 12, wLabel, 24, 8); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, p.x, p.y + 1);
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y + 12); ctx.lineTo(p.x, p.y + 30); ctx.stroke();
+  }
+  for (const mark of NAMED_LANDMARKS) {
+    const dist = Math.hypot(mark.x - cam.x, mark.y - cam.y);
+    if (dist > 3800 || dist < 700) continue;
+    const p = projectPoint(cam, mark.x, mark.y, 150);
+    if (!p || p.x < 0 || p.x > cam.W || p.y < 60 || p.y > cam.H - 170) continue;
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillText(`${mark.icon} ${mark.name}`, p.x, p.y);
+  }
 }
 
 // ---- whole scene ------------------------------------------------------------
@@ -563,12 +891,16 @@ export function drawScene(ctx, G, W, H) {
       push(pts, [20, 50, 66], clamp(0.34 - altAbove / 2400, 0.05, 0.34));
     }
   }
-  drawPolygons(ctx, cam, polys, weather.fog, viewR);
+  drawPolygons(ctx, G, cam, polys, weather.fog, viewR);
 
   // Approach + edge lights, windsocks, masts, domes: small bright details.
   drawAirfieldLights(ctx, G, cam);
+  drawStormFrontWall(ctx, G, cam);
+  drawIcebreakerShip(ctx, G, cam);
+  drawWhalePods(ctx, G, cam);
   drawClouds(ctx, G, cam);
   drawTrafficAndBirds(ctx, G, cam);
+  drawStationAndLandmarkLabels(ctx, G, cam);
 
   // Objective geometry.
   if (G.rings) G.rings.forEach((ring, i) => {
@@ -594,13 +926,31 @@ function drawAirfieldLights(ctx, G, cam) {
     const at = (along, lateral, z = RUNWAY_ELEV + 2) => projectPoint(cam,
       f.cx + f.fx * along + f.rx * lateral, f.cy + f.fy * along + f.ry * lateral, z);
     const hl = RUNWAY_LENGTH / 2, hw = RUNWAY_WIDTH / 2;
+    if (G.weather === 'aurora' || G.weather === 'storm') {
+      // Floodlit strip outline so the runway reads across the dark ice.
+      const corners = [at(-hl, -hw - 10), at(hl, -hw - 10), at(hl, hw + 10), at(-hl, hw + 10)];
+      if (corners.every(Boolean)) {
+        ctx.fillStyle = 'rgba(255,214,140,0.20)';
+        ctx.beginPath();
+        corners.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,190,80,0.9)';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
+    }
     for (let i = 0; i <= 10; i++) {
       const along = -hl + (i / 10) * RUNWAY_LENGTH;
       for (const side of [-1, 1]) {
         const p = at(along, side * (hw + 7));
         if (!p) continue;
+        const nightBoost = G.weather === 'aurora' || G.weather === 'storm' ? 2.1 : 1;
+        if (nightBoost > 1) {
+          ctx.fillStyle = 'rgba(255,176,32,0.28)';
+          ctx.beginPath(); ctx.arc(p.x, p.y, clamp(p.scale * 1.5, 1.2, 4.5) * 3.2, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.fillStyle = '#ffb020';
-        ctx.beginPath(); ctx.arc(p.x, p.y, clamp(p.scale * 1.5, 1.2, 4.5), 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(p.x, p.y, clamp(p.scale * 1.5, 1.2, 4.5) * nightBoost, 0, Math.PI * 2); ctx.fill();
       }
     }
     // Sequenced approach flashers running toward each threshold.
@@ -651,8 +1001,8 @@ function drawAirfieldLights(ctx, G, cam) {
   }
 }
 function drawClouds(ctx, G, cam) {
-  if (G.weather === 'fog') return;
-  const alpha = G.weather === 'squall' ? 0.42 : 0.6;
+  if (G.weather === 'fog' || G.weather === 'aurora') return;
+  const alpha = G.weather === 'storm' ? 0.16 : G.weather === 'squall' ? 0.42 : 0.6;
   for (const cloud of CLOUDS) {
     const drift = (G.time * 6) % 16000;
     const x = ((cloud.x + drift + 8000) % 16000) - 8000;
@@ -815,6 +1165,28 @@ function drawParticles(ctx, G, cam) {
   }
 }
 function drawWeatherOverlay(ctx, G, W, H) {
+  if (G.weather === 'storm' && (G.screen === 'flight' || G.shotScene)) {
+    // Driving rain, slanted hard by the front's wind, heavier in the band.
+    const f = G.flight;
+    const density = 0.45 + stormTurbulenceAt(f.x, f.y, f.z) * 0.55;
+    ctx.strokeStyle = 'rgba(210,228,242,0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    const drops = Math.floor(240 * density);
+    for (let i = 0; i < drops; i++) {
+      const seed = hash2(i, Math.floor(G.time * 3.1));
+      const x = ((seed * 1.9 + G.time * 0.85) % 1) * (W + 260) - 130;
+      const y = ((hash2(i * 3, Math.floor(G.time * 3.1)) + G.time * 1.5) % 1) * H;
+      ctx.moveTo(x, y); ctx.lineTo(x - 22, y + 34);
+    }
+    ctx.stroke();
+    // Lightning flash wash over the whole frame.
+    const flash = lightningFlashAt(G.time);
+    if (flash.brightness > 0.05) {
+      ctx.fillStyle = `rgba(220,232,255,${0.20 * flash.brightness})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
   if (G.weather === 'squall' && (G.screen === 'flight' || G.shotScene)) {
     ctx.strokeStyle = 'rgba(255,255,255,0.75)';
     ctx.lineWidth = 2;
