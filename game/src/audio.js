@@ -88,3 +88,19 @@ export function playSuccessJingle() {
 export function playAchievementFanfare() {
   [784, 988, 1175].forEach((f, i) => tone(f, 0.3, 'triangle', 0.13, i * 0.09));
 }
+// Expedition sounds: distant thunder in the front, the icebreaker's horn,
+// and a soft shimmering arpeggio for the aurora night.
+export function playThunderRumble() {
+  tone(58, 1.6, 'sine', 0.30, 0, 34);
+  tone(87, 1.1, 'triangle', 0.16, 0.08, 44);
+  tone(1400, 0.12, 'sawtooth', 0.05, 0, 300); // the crack before the roll
+}
+export function playShipHorn() {
+  tone(98, 1.15, 'sawtooth', 0.15);
+  tone(147, 1.15, 'sawtooth', 0.09);
+  tone(98, 0.7, 'sawtooth', 0.13, 1.35);
+  tone(147, 0.7, 'sawtooth', 0.08, 1.35);
+}
+export function playAuroraChime() {
+  [659, 988, 1319, 1976].forEach((f, i) => tone(f, 0.9, 'sine', 0.07, i * 0.22));
+}
