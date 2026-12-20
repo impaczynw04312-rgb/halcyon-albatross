@@ -1,7 +1,8 @@
 // modes.js — what there is to fly: the six-leg Glacier Rescue campaign, the
-// winch-rescue, cargo-drop and gate-slalom sorties, the contracts board,
-// hangar upgrades, achievements and the radio script. Pure data + generators;
-// main.js runs the state machine, flight.js flies the plane.
+// winch-rescue, cargo-drop and gate-slalom sorties, the expedition sorties'
+// weather (storm front, aurora night — see expeditions.js), the contracts
+// board, hangar upgrades, achievements and the radio script. Pure data +
+// generators; main.js runs the state machine, flight.js flies the plane.
 import { clamp, dist2d, headingTo, makeRng, DEG } from './util.js';
 import { STATIONS, stationById, runwayFrame, terrainHeight } from './world.js';
 
@@ -9,6 +10,8 @@ export const WEATHERS = {
   clear:  { label: 'Clear midday', icon: '☀', visibility: 9800, wind: 3.5, gust: 0.06, fog: [224, 240, 248] },
   squall: { label: 'Snow squall',  icon: '🌨', visibility: 2900, wind: 9.5, gust: 0.85, fog: [226, 238, 244] },
   fog:    { label: 'Sea fog',      icon: '🌫', visibility: 1650, wind: 2.0, gust: 0.12, fog: [232, 240, 244] },
+  storm:  { label: 'Storm front',  icon: '⚡', visibility: 3400, wind: 13.5, gust: 1.6, fog: [96, 112, 130] },
+  aurora: { label: 'Aurora night', icon: '🌌', visibility: 8600, wind: 2.6, gust: 0.05, fog: [16, 34, 58] },
 };
 
 // Campaign legs: station to station, ring count, weather, par time (seconds).
@@ -146,6 +149,9 @@ export const ACHIEVEMENTS = [
   { id: 'speedster', name: 'Low and Fast', desc: 'Exceed 160 kt below 150 m' },
   { id: 'gentle-hands', name: 'Gentle Hands', desc: 'Touch down under 0.8 m/s sink' },
   { id: 'three-stars', name: 'Three-Star Pilot', desc: 'Earn 3 stars on any leg' },
+  { id: 'front-runner', name: 'Front Runner', desc: 'Cross the storm front and land at Southlight' },
+  { id: 'sisu-escort', name: 'Sisu\'s Wingman', desc: 'Complete the icebreaker escort and land home' },
+  { id: 'aurora-pilot', name: 'Aurora Pilot', desc: 'Fly the aurora night leg home under the lights' },
 ];
 
 // ---- radio script ----------------------------------------------------------
@@ -169,6 +175,11 @@ export const RADIO_EVENTS = {
   winchDone: 'Survivor aboard! Tower: hero work, bring them home gentle.',
   cargoHit: 'Ground crew: crate down right where we wanted it!',
   stall: 'Tower: Albatross, your nose is high — ease her down.',
+  stormEnter: 'Tower: Albatross, you are entering the front. Turbulence severe, lightning all around.',
+  stormExit: 'Southlight: you punched through! Strip lights are on, bring her in.',
+  escortStart: 'Sisu: Albatross, good to see you. Hold station off my bow while we break the channel.',
+  escortDone: 'Sisu: channel is open, escort complete. Horn salute, Albatross!',
+  auroraStart: 'Aurora Observatory: KP is climbing, the sky is dancing. Strip lights on at Halcyon.',
 };
 export const gradeForScore = (score, maxScore) => {
   const r = maxScore > 0 ? score / maxScore : 0;
