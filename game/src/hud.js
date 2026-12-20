@@ -1,10 +1,13 @@
 // hud.js — lit instruments and information: airspeed/altitude tapes, compass
-// tape with destination bug, the six-gauge panel, route minimap, objective
-// and mode cards, warnings, radio ticker and the big season chart. The HUD
-// always shows altitude, speed and heading, in every view.
+// tape with destination bug, the six-gauge panel, route minimap (stations,
+// landmarks, the storm front, the icebreaker), objective and mode cards
+// (winch, cargo, slalom, contract, storm turbulence, escort meter, aurora
+// KP), warnings, radio ticker and the big season chart. The HUD always
+// shows altitude, speed and heading, in every view.
 import { clamp, lerp, fmtClock, fmtDist, fmtInt, pad3, roundedPanel, drawText, wrapAngleDeg, DEG } from './util.js';
 import { STATIONS, stationById, runwayFrame, groundHeight } from './world.js';
 import { projectPoint } from './render.js';
+import { STORM_FRONT, NAMED_LANDMARKS, auroraActivityAt } from './expeditions.js';
 
 const INK = '#12303f', PAPER = 'rgba(248,251,252,0.92)', ACCENT = '#e8641c', TEAL = '#14708a';
 
@@ -190,6 +193,37 @@ export function drawMinimap(ctx, G, W, H) {
     ctx.fillStyle = 'rgba(240,247,250,0.92)';
     ctx.beginPath(); ctx.ellipse(mx(st.x), my(st.y), st.islandR * scale, st.islandR * scale * 0.86, 0.4, 0, Math.PI * 2); ctx.fill();
   }
+  // Named landmarks as tiny chart symbols.
+  ctx.font = '10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const mark of NAMED_LANDMARKS) ctx.fillText(mark.icon, mx(mark.x), my(mark.y));
+  // The storm front as a bruised band across the chart.
+  if (G.mode === 'storm' || G.weather === 'storm') {
+    const fh = STORM_FRONT.heading * DEG;
+    const rx = Math.cos(fh), ry = -Math.sin(fh);
+    ctx.strokeStyle = 'rgba(40,54,78,0.55)';
+    ctx.lineWidth = Math.min(17, Math.max(7, STORM_FRONT.halfWidth * 2 * scale));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(mx(STORM_FRONT.cx - rx * STORM_FRONT.span / 2), my(STORM_FRONT.cy - ry * STORM_FRONT.span / 2));
+    ctx.lineTo(mx(STORM_FRONT.cx + rx * STORM_FRONT.span / 2), my(STORM_FRONT.cy + ry * STORM_FRONT.span / 2));
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23f';
+    ctx.font = '800 11px system-ui, sans-serif';
+    ctx.fillText('⚡ FRONT', mx(STORM_FRONT.cx), my(STORM_FRONT.cy));
+  }
+  // The icebreaker, steaming her channel.
+  if (G.escort) {
+    const ship = G.escort.ship;
+    ctx.save();
+    ctx.translate(mx(ship.x), my(ship.y)); ctx.rotate(ship.heading * DEG);
+    ctx.fillStyle = '#c63b2a';
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -9); ctx.lineTo(4.5, -2); ctx.lineTo(4.5, 8); ctx.lineTo(-4.5, 8); ctx.lineTo(-4.5, -2);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    drawText(ctx, 'SISU', mx(ship.x), my(ship.y) - 15, 9.5, '#ffffff', 'center', 800);
+  }
   ctx.fillStyle = 'rgba(220,238,248,0.85)'; // glacier cap
   ctx.fillRect(x0, y0, size, size * 0.16);
   if (G.originStation && G.destStation) {
@@ -248,9 +282,12 @@ export function drawObjectiveCard(ctx, G, W, H) {
   ctx.beginPath(); ctx.roundRect(x, y, w, 34, [12, 12, 0, 0]); ctx.fill();
   const titleText = G.objectiveTitle || 'SORTIE';
   ctx.font = '800 15.5px system-ui, sans-serif';
-  const titleSize = ctx.measureText(titleText).width > w - 128 ? 12.5 : 15.5;
+  const titleW = ctx.measureText(titleText).width;
+  const titleSize = titleW > w - 150 ? 12 : titleW > w - 128 ? 13.5 : 15.5;
   drawText(ctx, titleText, x + 14, y + 18, titleSize, '#ffffff', 'left', 800);
-  if (G.weatherLabel) drawText(ctx, G.weatherLabel, x + w - 12, y + 18, 13, '#ffe2cf', 'right', 700);
+  ctx.font = `800 ${titleSize}px system-ui, sans-serif`;
+  if (G.weatherLabel && ctx.measureText(titleText).width < w - 150)
+    drawText(ctx, G.weatherLabel, x + w - 12, y + 18, 13, '#ffe2cf', 'right', 700);
   lines.forEach((line, i) => drawText(ctx, line, x + 14, y + 52 + i * 21, 14.5, INK, 'left', 600));
   const items = G.rings || G.gates;
   if (items) {
@@ -314,6 +351,61 @@ export function drawModeCard(ctx, G, W, H, topY) {
     const ahead = G.lastSplit.delta <= 0;
     drawText(ctx, `Gate ${G.lastSplit.gate} · ${fmtClock(G.lastSplit.time)}  (${ahead ? '−' : '+'}${Math.abs(G.lastSplit.delta).toFixed(1)}s vs par pace)`,
       x + 14, topY + 56, 14.5, ahead ? '#2f9e63' : '#c63b2a', 'left', 800);
+    return topY + 10 + h;
+  }
+  if (G.mode === 'storm') {
+    const h = 104;
+    roundedPanel(ctx, x, topY + 10, w, h, 12, 'rgba(24,36,54,0.94)', 'rgba(255,210,63,0.65)');
+    drawText(ctx, '⚡ STORM-FRONT CROSSING', x + 14, topY + 30, 15, '#ffd23f', 'left', 800);
+    const turb = G.turbulence || 0;
+    const label = turb > 0.66 ? 'SEVERE!' : turb > 0.3 ? 'MODERATE' : turb > 0.05 ? 'LIGHT' : 'CLEAR AIR';
+    drawText(ctx, `Turbulence ${Math.round(turb * 100)}% · ${label}`, x + 14, topY + 55, 13.5, '#eaf6fb', 'left', 700);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 66, w - 28, 13, 6); ctx.fill();
+    ctx.fillStyle = turb > 0.66 ? '#e23b2e' : turb > 0.3 ? '#f2b705' : '#4ecb8f';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 66, (w - 28) * clamp(turb, 0, 1), 13, 6); ctx.fill();
+    drawText(ctx, G.stormCrossed ? '✓ Front crossed — Southlight strip ahead' : 'Thread the rings through the black wall',
+      x + 14, topY + 94, 12.5, '#bfe3f2', 'left', 600);
+    return topY + 10 + h;
+  }
+  if (G.mode === 'escort' && G.escort) {
+    const e = G.escort, h = 118;
+    roundedPanel(ctx, x, topY + 10, w, h, 12, 'rgba(255,244,230,0.95)', 'rgba(198,80,30,0.5)');
+    drawText(ctx, '🚢 ICEBREAKER SISU', x + 14, topY + 30, 15, '#a8430f', 'left', 800);
+    drawText(ctx, e.phase === 'return'
+      ? 'Escort complete — land at Port Halcyon'
+      : `Sisu ${fmtDist(e.distToShip || 0)} · ${e.inBubble ? '✓ IN THE BUBBLE' : 'hold station off her bow'}`,
+      x + 14, topY + 55, 13.5, INK, 'left', 700);
+    const chips = [
+      ['NEAR <720m', (e.distToShip || 9999) < 720],
+      ['LOW 35–330m', G.flight.z >= 35 && G.flight.z <= 330],
+      ['AIRBORNE', !G.flight.onGround],
+    ];
+    chips.forEach(([chipLabel, ok], i) => {
+      const cx = x + 14 + i * 98;
+      roundedPanel(ctx, cx, topY + 66, 92, 22, 7, ok ? '#2f9e63' : 'rgba(20,70,95,0.16)', null);
+      drawText(ctx, `${ok ? '✓' : '·'} ${chipLabel}`, cx + 46, topY + 78, 10, ok ? '#ffffff' : INK, 'center', 800);
+    });
+    ctx.fillStyle = 'rgba(20,70,95,0.16)';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 96, w - 28, 12, 6); ctx.fill();
+    ctx.fillStyle = '#1f8a9e';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 96, (w - 28) * clamp(e.meter, 0, 1), 12, 6); ctx.fill();
+    drawText(ctx, `ESCORT ${Math.round(e.meter * 100)}%`, x + w - 14, topY + 30, 12.5, '#14708a', 'right', 800);
+    return topY + 10 + h;
+  }
+  if (G.mode === 'aurora') {
+    const h = 92;
+    roundedPanel(ctx, x, topY + 10, w, h, 12, 'rgba(10,24,48,0.94)', 'rgba(90,240,190,0.6)');
+    drawText(ctx, '🌌 AURORA NIGHT LEG', x + 14, topY + 30, 15, '#7dffc8', 'left', 800);
+    const kp = auroraActivityAt(G.time);
+    drawText(ctx, `Aurora KP ${kp.toFixed(1)} · ${kp > 6.5 ? 'sky is dancing!' : kp > 4.5 ? 'bright ribbons' : 'gentle glow'}`,
+      x + 14, topY + 55, 13.5, '#eaf6fb', 'left', 700);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 66, w - 28, 11, 6); ctx.fill();
+    const kpGrad = ctx.createLinearGradient(x + 14, 0, x + w - 14, 0);
+    kpGrad.addColorStop(0, '#2f9e63'); kpGrad.addColorStop(0.6, '#7dffc8'); kpGrad.addColorStop(1, '#c792ea');
+    ctx.fillStyle = kpGrad;
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 66, (w - 28) * clamp(kp / 9, 0, 1), 11, 6); ctx.fill();
     return topY + 10 + h;
   }
   if (G.contract && !G.contract.done) {
