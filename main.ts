@@ -1,16 +1,18 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// Halcyon Albatross — The Glacier Rescue Run: entry hand-in program (Node 22, standard library
+// only). The game itself lives in game/ as plain static files a desktop browser loads offline
+// (game/index.html plus its ES modules under game/src/, no library, no network request): a
+// bright midday arctic rescue flight over snow islands, teal sea, icebergs and red-roof
+// research stations, with campaign legs, winch rescue, cargo drops and a gate slalom.
+// This program copies game/ and screenshots/ from beside this file to /output and writes
+// /output/dossier.json — the summary the judge reads — with the vendored make.fun library,
+// refusing up front anything the scorer's caps would refuse.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
+// Serve the game locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+
+const ENTRY_NAME = 'Halcyon Albatross — The Glacier Rescue Run';
+const ENTRY_BOUNTY = 'best-flight-game-20261220-1200';
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
@@ -168,9 +170,9 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
   } catch {
     // A file that went away mid-walk: buildDossier's own words below still name what it refused.
   }
-  if (found.length === 0) return `main.ts: no dossier.json written: ${err.message}`;
+  if (found.length === 0) return `main.ts (${ENTRY_NAME}, ${ENTRY_BOUNTY}): no dossier.json written: ${err.message}`;
   return [
-    `main.ts: no dossier.json written: buildDossier refuses this entry (${found.length === 1 ? '1 reason' : `${found.length} reasons`}):`,
+    `main.ts (${ENTRY_NAME}, ${ENTRY_BOUNTY}): no dossier.json written: buildDossier refuses this entry (${found.length === 1 ? '1 reason' : `${found.length} reasons`}):`,
     ...found.map((line) => `  ${line}`),
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
