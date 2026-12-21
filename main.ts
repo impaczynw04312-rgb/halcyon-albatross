@@ -2,9 +2,10 @@
 // only). The game itself lives in game/ as plain static files a desktop browser loads offline
 // (game/index.html plus its ES modules under game/src/, no library, no network request): a
 // bright midday arctic rescue flight over snow islands, teal sea, icebergs and red-roof
-// research stations, with campaign legs, winch rescue, cargo drops, a gate slalom and
-// three expedition sorties: a lightning storm-front crossing, an icebreaker escort and
-// an aurora night leg to a floodlit strip.
+// research stations, with campaign legs, winch rescue, cargo drops, a gate slalom, a
+// beluga photo survey (frame three whale pods in the camera viewfinder) and three
+// expedition sorties: a lightning storm-front crossing, an icebreaker escort and an
+// aurora night leg to a floodlit strip.
 // This program copies game/ and screenshots/ from beside this file to /output and writes
 // /output/dossier.json — the summary the judge reads — with the vendored make.fun library,
 // refusing up front anything the scorer's caps would refuse.
