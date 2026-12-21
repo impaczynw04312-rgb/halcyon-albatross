@@ -2,12 +2,14 @@
 // tape with destination bug, the six-gauge panel, route minimap (stations,
 // landmarks, the storm front, the icebreaker), objective and mode cards
 // (winch, cargo, slalom, contract, storm turbulence, escort meter, aurora
-// KP), warnings, radio ticker and the big season chart. The HUD always
+// KP, beluga photo-survey viewfinder + photo card), warnings, radio
+// ticker and the big season chart. The HUD always
 // shows altitude, speed and heading, in every view.
 import { clamp, lerp, fmtClock, fmtDist, fmtInt, pad3, roundedPanel, drawText, wrapAngleDeg, DEG } from './util.js';
 import { STATIONS, stationById, runwayFrame, groundHeight } from './world.js';
 import { projectPoint } from './render.js';
 import { STORM_FRONT, NAMED_LANDMARKS, auroraActivityAt } from './expeditions.js';
+import { SURVEY_PODS, PHOTO_ZONE, photoGrade } from './survey.js';
 
 const INK = '#12303f', PAPER = 'rgba(248,251,252,0.92)', ACCENT = '#e8641c', TEAL = '#14708a';
 
@@ -246,6 +248,15 @@ export function drawMinimap(ctx, G, W, H) {
     ctx.beginPath(); ctx.arc(mx(G.rescue.x), my(G.rescue.y), 5 + Math.sin(G.time * 5) * 1.6, 0, Math.PI * 2); ctx.fill();
     drawText(ctx, 'SOS', mx(G.rescue.x), my(G.rescue.y) - 13, 10.5, '#ffffff', 'center', 800);
   }
+  if (G.mode === 'survey' && G.survey) {
+    SURVEY_PODS.forEach((pod, i) => {
+      const done = i < G.survey.photos.length, next = i === G.survey.podIndex;
+      ctx.fillStyle = done ? '#2f9e63' : next ? '#ffd23f' : 'rgba(255,255,255,0.75)';
+      ctx.beginPath(); ctx.arc(mx(pod.cx), my(pod.cy), next ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+      drawText(ctx, done ? '✓' : '🐋', mx(pod.cx), my(pod.cy) + 0.5, 9, '#12303f', 'center', 800);
+      drawText(ctx, pod.short, mx(pod.cx), my(pod.cy) - 14, 9.5, '#ffffff', 'center', 800);
+    });
+  }
   if (G.mode === 'cargo' && G.cargoTarget) {
     ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 2.4;
     ctx.beginPath(); ctx.arc(mx(G.cargoTarget.x), my(G.cargoTarget.y), 7, 0, Math.PI * 2); ctx.stroke();
@@ -408,6 +419,36 @@ export function drawModeCard(ctx, G, W, H, topY) {
     ctx.beginPath(); ctx.roundRect(x + 14, topY + 66, (w - 28) * clamp(kp / 9, 0, 1), 11, 6); ctx.fill();
     return topY + 10 + h;
   }
+  if (G.mode === 'survey' && G.survey) {
+    const s = G.survey, h = 122;
+    roundedPanel(ctx, x, topY + 10, w, h, 12, 'rgba(232,248,252,0.96)', 'rgba(20,112,138,0.55)');
+    drawText(ctx, '📸 PHOTO SURVEY', x + 14, topY + 30, 15, '#0d5a73', 'left', 800);
+    drawText(ctx, `PHOTOS ${s.photos.length}/3`, x + w - 14, topY + 30, 13, '#0d5a73', 'right', 800);
+    const pod = SURVEY_PODS[s.podIndex];
+    drawText(ctx, pod ? `${pod.short} · ${pod.name} · ${fmtDist(s.dist === Infinity ? 0 : s.dist)}`
+      : 'All pods photographed — land the film home',
+      x + 14, topY + 54, 13.5, INK, 'left', 700);
+    const f = G.flight;
+    const chips = [
+      [`NEAR <${PHOTO_ZONE.maxDist}m`, s.dist < PHOTO_ZONE.maxDist],
+      [`LOW ${PHOTO_ZONE.minAlt}–${PHOTO_ZONE.maxAlt}m`, f.z >= PHOTO_ZONE.minAlt && f.z <= PHOTO_ZONE.maxAlt],
+      [`SLOW <${PHOTO_ZONE.maxKnots}kt`, f.speed * 1.944 < PHOTO_ZONE.maxKnots],
+    ];
+    chips.forEach(([chipLabel, ok], i) => {
+      const cx = x + 14 + i * 98;
+      roundedPanel(ctx, cx, topY + 66, 92, 22, 7, ok ? '#2f9e63' : 'rgba(20,70,95,0.16)', null);
+      drawText(ctx, `${ok ? '✓' : '·'} ${chipLabel}`, cx + 46, topY + 78, 10, ok ? '#ffffff' : INK, 'center', 800);
+    });
+    ctx.fillStyle = 'rgba(20,70,95,0.16)';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 96, w - 28, 12, 6); ctx.fill();
+    ctx.fillStyle = '#14708a';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 96, (w - 28) * clamp(s.meter, 0, 1), 12, 6); ctx.fill();
+    drawText(ctx, s.inZone ? `TRACKING… ${Math.round(s.meter * 100)}%`
+      : s.photos.length ? `Last photo ${s.photos[s.photos.length - 1].score} · ${photoGrade(s.photos[s.photos.length - 1].score)}`
+      : 'Hold the pod in frame to shoot',
+      x + 14, topY + 118, 11.5, '#0d5a73', 'left', 700);
+    return topY + 10 + h;
+  }
   if (G.contract && !G.contract.done) {
     const c = G.contract, h = 84;
     roundedPanel(ctx, x, topY + 10, w, h, 12, 'rgba(255,244,230,0.95)', 'rgba(198,80,30,0.5)');
@@ -473,6 +514,47 @@ export function drawWarningsAndTicker(ctx, G, W, H) {
     roundedPanel(ctx, W / 2 - w / 2, H - 252, w, 58, 12, 'rgba(255,250,230,0.97)', '#f2b705');
     drawText(ctx, `🏆 ${G.toast.title}`, W / 2, H - 236, 17, '#8a5a00', 'center', 800);
     drawText(ctx, G.toast.desc, W / 2, H - 213, 13.5, INK, 'center', 600);
+  }
+}
+
+// 📸 Survey camera viewfinder: big corner brackets + framing readout around
+// the aircraft, green while the pod is in the photo zone, plus the shutter
+// flash and the just-taken photograph card.
+export function drawSurveyViewfinder(ctx, G, W, H) {
+  if (G.mode !== 'survey' || !G.survey) return;
+  const s = G.survey;
+  const vw = Math.min(560, W * 0.46), vh = vw * 0.58;
+  const vx = W / 2 - vw / 2, vy = H * 0.44 - vh / 2, arm = 46;
+  const col = s.inZone ? '#2f9e63' : 'rgba(255,255,255,0.92)';
+  ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  for (const [cx, cy, dx, dy] of [[vx, vy, 1, 1], [vx + vw, vy, -1, 1], [vx, vy + vh, 1, -1], [vx + vw, vy + vh, -1, -1]]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * arm, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + dy * arm);
+    ctx.stroke();
+  }
+  ctx.fillStyle = s.inZone ? '#e23b2e' : 'rgba(255,255,255,0.85)';
+  ctx.beginPath(); ctx.arc(vx + 22, vy + 22, 7, 0, Math.PI * 2); ctx.fill();
+  roundedPanel(ctx, vx + 34, vy + 8, 168, 30, 8, 'rgba(13,90,115,0.88)', null);
+  drawText(ctx, s.inZone ? '● TRACKING POD' : '○ CAMERA READY', vx + 46, vy + 24, 14.5, '#ffffff', 'left', 800);
+  const pod = SURVEY_PODS[s.podIndex];
+  const caption = pod ? `🐋 ${pod.short} · ${pod.name.toUpperCase()}` : '🐋 ALL PODS PHOTOGRAPHED';
+  ctx.font = '800 16px system-ui, sans-serif';
+  const capW = ctx.measureText(caption).width + 32;
+  roundedPanel(ctx, W / 2 - capW / 2, vy + vh + 8, capW, 32, 9, 'rgba(13,90,115,0.90)', null);
+  drawText(ctx, caption, W / 2, vy + vh + 25, 16, '#ffffff', 'center', 800);
+  if (G.time < s.flashUntil) { // shutter flash
+    ctx.fillStyle = `rgba(255,255,255,${clamp((s.flashUntil - G.time) * 0.9, 0, 0.5)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  const last = s.photos[s.photos.length - 1];
+  if (last && G.time < s.flashUntil + 3.2) { // the print, bottom-right of frame
+    const pw = 168, ph = 118, px = vx - 26, py = vy + vh - ph + 52;
+    roundedPanel(ctx, px, py, pw, ph, 8, '#ffffff', 'rgba(20,70,95,0.4)');
+    const grad = ctx.createLinearGradient(px, py, px, py + ph - 34);
+    grad.addColorStop(0, '#a8d8f0'); grad.addColorStop(0.55, '#1b8aa8'); grad.addColorStop(1, '#14708a');
+    ctx.fillStyle = grad; ctx.fillRect(px + 8, py + 8, pw - 16, ph - 42);
+    drawText(ctx, '🐋🐋🐋', px + pw / 2, py + 44, 26, '#ffffff', 'center', 800);
+    drawText(ctx, `${last.score} · ${photoGrade(last.score)}`, px + pw / 2, py + ph - 16, 13, INK, 'center', 800);
   }
 }
 
