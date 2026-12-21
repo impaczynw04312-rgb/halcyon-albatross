@@ -154,6 +154,7 @@ export const ACHIEVEMENTS = [
   { id: 'aurora-pilot', name: 'Aurora Pilot', desc: 'Fly the aurora night leg home under the lights' },
   { id: 'whale-whisperer', name: 'Whale Whisperer', desc: 'Photograph all three beluga pods and land the film home' },
   { id: 'cover-shot', name: 'Cover Shot', desc: 'Take a beluga photograph scoring 90 or better' },
+  { id: 'wave-runner', name: 'Wave Runner', desc: 'Raft all three swimmers between calving waves' },
 ];
 
 // ---- radio script ----------------------------------------------------------
@@ -185,6 +186,10 @@ export const RADIO_EVENTS = {
   surveyStart: 'Beluga Bay: three pods are up and spouting. Camera is loaded — low, slow, and frame them gentle.',
   surveyPhoto: 'Beluga Bay: shutter heard from here! That pod is counted. Next pod on your chart.',
   surveyDone: 'Beluga Bay: all three pods photographed. Bring the film home to Port Halcyon.',
+  calvingStart: 'Coast watch: the glacier front is calving and three researchers are in the water. Rafts aboard — lead their drift!',
+  calvingWave: 'Coast watch: she calved! Wave running south — swimmers shoved, mind the brash ice!',
+  calvingSaved: 'Swimmer: raft! Got it — thank you, Albatross! Next one is drifting south!',
+  calvingDone: 'Coast watch: all three rafted and waving. Bring her home to Port Halcyon, hero.',
 };
 export const gradeForScore = (score, maxScore) => {
   const r = maxScore > 0 ? score / maxScore : 0;
