@@ -3,8 +3,9 @@
 // input (keyboard + mouse steering), sortie setup and scoring for the
 // campaign, winch rescue, cargo drop, gate slalom, the beluga photo survey
 // and the three expedition sorties (storm-front crossing, icebreaker
-// escort, aurora night leg), persistence, radio, achievements and the
-// screenshot staging hooks (?shot=cover|rescue|survey|escort|storm|aurora|cargo|chart).
+// escort, aurora night leg) and
+// the glacier calving rescue, persistence, radio, achievements and the
+// screenshot staging hooks (?shot=cover|rescue|survey|escort|storm|aurora|cargo|calving|chart).
 import { clamp, lerp, fmtClock, fmtDist, fmtInt, pad3, roundedPanel, drawText, textWithShadow, headingTo, dist2d, DEG } from './util.js';
 import { STATIONS, stationById, runwayFrame, groundHeight, onRunway, RUNWAY_LENGTH } from './world.js';
 import { createFlightState, stepFlight, gradeLanding, predictCargoImpact, GEAR_HEIGHT } from './flight.js';
@@ -18,6 +19,9 @@ import {
   lightningFlashAt,
 } from './expeditions.js';
 import { SURVEY_PODS, SURVEY_PAR, createSurvey, currentPod, stepSurvey, photoGrade } from './survey.js';
+import {
+  CALVING_PAR, CALVING_FRONT as CALVING_FRONT_SHOT, createCalving, currentSurvivor, savedCount, calvingDone, dropRaft, stepCalving,
+} from './calving.js';
 import { drawScene } from './render.js';
 import {
   drawButton, drawInstrumentPanel, drawCompassAndTapes, drawMinimap, drawObjectiveCard,
@@ -64,7 +68,7 @@ const G = {
   rings: null, ringIndex: 0, chain: 0, bestChain: 0,
   gates: null, gateIndex: 0, lastSplit: null,
   rescue: null, cargoTarget: null, cargoCrates: [], cratesLeft: 0, bestCrate: null, dropSight: null,
-  escort: null, survey: null, turbulence: 0, stormCrossed: false, stormAnnounced: false, thunderSlot: -1,
+  escort: null, survey: null, calving: null, turbulence: 0, stormCrossed: false, stormAnnounced: false, thunderSlot: -1,
   originStation: null, destStation: null, weather: 'clear', weatherLabel: '',
   wind: { x: 0, y: 0, fromDeg: 0, speed: 0 },
   score: 0, elapsed: 0, par: 0, maxScore: 3000, components: [],
@@ -152,7 +156,7 @@ function resetSortieCommon(mode, origin, dest, weatherKey, par) {
   G.score = 0; G.components = []; G.elapsed = 0; G.par = par;
   G.chain = 0; G.bestChain = 0; G.ringIndex = 0; G.gateIndex = 0;
   G.rings = null; G.gates = null; G.rescue = null; G.cargoCrates = [];
-  G.escort = null; G.survey = null; G.turbulence = 0; G.stormCrossed = false; G.stormAnnounced = false;
+  G.escort = null; G.survey = null; G.calving = null; G.turbulence = 0; G.stormCrossed = false; G.stormAnnounced = false;
   G.dropSight = null; G.lastSplit = null; G.result = null; G.finishTimer = -1;
   G.landingGrade = null; G.touchdownCount = 0; G.contract = null;
   G.paused = false; G.helpOpen = false; G.frozen = false; G.shotScene = false;
@@ -205,6 +209,14 @@ function startSurvey() {
   G.maxScore = 3 * 600 + 1000 + 600;
   G.objectiveTitle = '📸 BELUGA PHOTO SURVEY';
   radio(RADIO_EVENTS.surveyStart, 7);
+}
+function startCalving() {
+  const home = stationById('halcyon');
+  resetSortieCommon('calving', home, home, 'clear', CALVING_PAR);
+  G.calving = createCalving();
+  G.maxScore = 3 * 920 + 1000 + 600;
+  G.objectiveTitle = '🧊 GLACIER CALVING RESCUE';
+  radio(RADIO_EVENTS.calvingStart, 7);
 }
 // ---- expedition sorties -------------------------------------------------------
 function startStormFrontCrossing() {
@@ -412,6 +424,36 @@ function updateCrates(dt) {
   }
 }
 
+// 🧊 Glacier Calving Rescue: bergs calve off the front on a clock, the swell
+// shoves the three researchers in the water, and orange life rafts dropped
+// under canopy (X / click, lead the drift with the ✕ sight) raft them.
+function dropLifeRaft() {
+  if (G.mode !== 'calving' || !G.calving || G.flight.onGround) return;
+  if (!dropRaft(G.calving, G.flight)) return;
+  sfx.playCrateRelease();
+  radio(`Loadmaster: raft away! ${G.calving.raftsLeft} left in the hold.`, 3.6);
+}
+function updateCalving(dt) {
+  if (G.mode !== 'calving' || !G.calving) return;
+  for (const event of stepCalving(G.calving, dt, G.wind)) {
+    if (event.type === 'calving') {
+      sfx.playThunderRumble();
+      radio(RADIO_EVENTS.calvingWave, 5.5);
+      spawnParticles(400, 5100, 30, 30, 'rgba(235,248,253,A)', 7, 260, 9, 1.8);
+    } else if (event.type === 'raft-saved') {
+      addScore(event.points, `Rafted ${event.survivor.name} (${Math.round(event.dist)} m)`);
+      sfx.playSplash(); sfx.playSuccessJingle();
+      spawnParticles(event.survivor.x, event.survivor.y, 8, 22, 'rgba(255,170,80,A)', 5, 60, 6, 1.4);
+      radio(savedCount(G.calving) >= 3 ? RADIO_EVENTS.calvingDone : RADIO_EVENTS.calvingSaved, 6);
+    } else if (event.type === 'raft-missed') {
+      sfx.playSplash();
+      radio(G.calving.raftsLeft > 0
+        ? `Coast watch: raft down ${Math.round(event.dist)} m from the nearest swimmer — lead the drift!`
+        : 'Coast watch: that was the last raft. Bring her home.', 5);
+    }
+  }
+}
+
 // 📸 Beluga Photo Survey: track each pod in the camera zone until the
 // shutter fires, score the photograph, then send the pilot to the next pod.
 function updateSurvey(dt) {
@@ -478,6 +520,10 @@ function currentTarget() {
     const pod = currentPod(G.survey);
     return { x: pod.cx, y: pod.cy, z: 30, label: `🐋 ${pod.short} ${pod.name}` };
   }
+  if (G.mode === 'calving' && G.calving && currentSurvivor(G.calving)) {
+    const s = currentSurvivor(G.calving);
+    return { x: s.x, y: s.y, z: 20, label: `🧊 ${s.short} in the water` };
+  }
   if (G.mode === 'escort' && G.escort && G.escort.phase === 'escort')
     return { x: G.escort.ship.x, y: G.escort.ship.y, z: 60, label: 'Icebreaker Sisu' };
   if (G.destStation) {
@@ -510,6 +556,7 @@ function finishSortie(success, note) {
     if (G.mode === 'escort') unlock('sisu-escort');
     if (G.mode === 'aurora') unlock('aurora-pilot');
     if (G.mode === 'survey') unlock('whale-whisperer');
+    if (G.mode === 'calving' && G.calving && savedCount(G.calving) >= 3) unlock('wave-runner');
   }
   const grade = success ? gradeForScore(G.score, G.maxScore) : '—';
   const stars = success ? starsForGrade(grade) : 0;
@@ -546,7 +593,7 @@ function finishSortie(success, note) {
     : G.mode === 'contract' ? `Contract: ${G.originStation.name} → ${G.destStation.name}`
     : { rescue: 'Winch rescue', cargo: 'Cargo drop', slalom: 'Gate slalom',
         storm: '⚡ Storm-front crossing', escort: '🚢 Icebreaker escort',
-        aurora: '🌌 Aurora night leg', survey: '📸 Beluga photo survey' }[G.mode];
+        aurora: '🌌 Aurora night leg', survey: '📸 Beluga photo survey', calving: '🧊 Glacier calving rescue' }[G.mode];
   G.save.logbook.unshift({
     when: new Date().toISOString().slice(0, 10), route: routeLabel,
     score: G.score, grade, time: Math.round(G.elapsed), success,
@@ -569,7 +616,8 @@ function checkSortieComplete() {
     G.mode === 'cargo' ? G.cratesLeft === 0 && G.cargoCrates.every((c) => c.landed) :
     G.mode === 'slalom' ? G.gateIndex >= 10 :
     G.mode === 'escort' ? (G.escort && G.escort.phase === 'return') :
-    G.mode === 'survey' ? (G.survey && G.survey.photos.length >= SURVEY_PODS.length) : true;
+    G.mode === 'survey' ? (G.survey && G.survey.photos.length >= SURVEY_PODS.length) :
+    G.mode === 'calving' ? (G.calving && calvingDone(G.calving)) : true;
   if (objectivesDone && onRunway(dest, f.x, f.y, 60)) {
     if (G.mode === 'rescue') G.rescue.phase = 'done';
     finishSortie(true, null);
@@ -593,7 +641,7 @@ window.addEventListener('keydown', (e) => {
       radio(`Flaps ${['up', 'take-off', 'landing'][G.flight.flaps]}.`, 2.2);
       return;
     }
-    if (key === 'x' && !e.repeat) { dropCrate(); return; }
+    if (key === 'x' && !e.repeat) { dropCrate(); dropLifeRaft(); return; }
     if (/^[0-9]$/.test(key)) { G.flight.throttle = Number(key) / 9; return; }
   } else if (key === 'escape' || key === 'h') {
     if (G.helpOpen) { G.helpOpen = false; return; }
@@ -612,6 +660,7 @@ canvas.addEventListener('mousedown', (e) => {
     e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h);
   if (button) { sfx.playClick(); handleButton(button.id); return; }
   if (G.screen === 'flight' && !G.paused && G.mode === 'cargo') dropCrate();
+  if (G.screen === 'flight' && !G.paused && G.mode === 'calving') dropLifeRaft();
 });
 canvas.addEventListener('wheel', (e) => {
   if (G.screen === 'flight' && G.flight) {
@@ -630,6 +679,7 @@ function handleButton(id) {
   else if (id === 'start-cargo') startCargo();
   else if (id === 'start-slalom') startSlalom();
   else if (id === 'start-survey') startSurvey();
+  else if (id === 'start-calving') startCalving();
   else if (id === 'start-storm') startStormFrontCrossing();
   else if (id === 'start-escort') startIcebreakerEscort();
   else if (id === 'start-aurora') startAuroraNightLeg();
@@ -650,6 +700,7 @@ function restartSortie() {
   else if (G.mode === 'cargo') startCargo();
   else if (G.mode === 'slalom') startSlalom();
   else if (G.mode === 'survey') startSurvey();
+  else if (G.mode === 'calving') startCalving();
   else if (G.mode === 'storm') startStormFrontCrossing();
   else if (G.mode === 'escort') startIcebreakerEscort();
   else if (G.mode === 'aurora') startAuroraNightLeg();
@@ -727,6 +778,7 @@ function updateFlight(dt) {
   updateRescue(dt);
   updateCrates(dt);
   updateSurvey(dt);
+  updateCalving(dt);
   checkSortieComplete();
   // Exhaust puffs and snow spray sell the speed.
   if (f.engineOn && f.throttle > 0.25 && Math.random() < dt * 22) {
@@ -748,7 +800,7 @@ function updateFlight(dt) {
     G.targetBearing = headingTo(f.x, f.y, target.x, target.y);
     G.targetDistance = Math.hypot(target.x - f.x, target.y - f.y);
   } else { G.targetBearing = null; G.targetDistance = undefined; }
-  if (G.mode === 'cargo' && G.cratesLeft > 0 && !f.onGround)
+  if ((G.mode === 'cargo' && G.cratesLeft > 0 || G.mode === 'calving' && G.calving && G.calving.raftsLeft > 0) && !f.onGround)
     G.dropSight = predictCargoImpact(f, G.wind.x, G.wind.y, G.save.upgrades.sight);
   else G.dropSight = null;
   // Radio chatter keeps the archipelago feeling staffed.
@@ -785,6 +837,10 @@ function buildObjectiveLines() {
     lines.push(G.survey && G.survey.photos.length >= SURVEY_PODS.length
       ? 'Film full — land at Port Halcyon'
       : 'Frame the beluga pod: near, low, slow');
+  } else if (G.mode === 'calving') {
+    lines.push(G.calving && calvingDone(G.calving)
+      ? 'Swimmers rafted — land at Port Halcyon'
+      : 'Lead the drift, drop rafts with X before the next wave');
   } else if (G.mode === 'storm') {
     lines.push(G.rings && G.ringIndex < G.rings.length
       ? 'Thread rings through the lightning'
@@ -821,7 +877,7 @@ function updateBackdrop(dt) {
   f.pitch = 3 + Math.sin(G.time * 0.35 + 1) * 2.4;
   f.speed = 56; f.throttle = 0.72; f.onGround = false; f.flaps = 0;
   G.weather = 'clear';
-  G.rings = null; G.gates = null; G.rescue = null; G.dropSight = null; G.escort = null; G.survey = null;
+  G.rings = null; G.gates = null; G.rescue = null; G.dropSight = null; G.escort = null; G.survey = null; G.calving = null;
   G.originStation = home; G.destStation = stationById('kittiwake');
   if (Math.random() < dt * 16) {
     const h = f.heading * DEG;
@@ -860,6 +916,7 @@ function drawTitleScreen() {
       ['start-survey', '📸  BELUGA PHOTO SURVEY', false],
     ],
     [
+      ['start-calving', '🧊  GLACIER CALVING RESCUE', false],
       ['start-storm', '⚡  STORM-FRONT CROSSING', false],
       ['start-escort', '🚢  ICEBREAKER ESCORT', false],
       ['start-aurora', '🌌  AURORA NIGHT LEG', false],
@@ -1011,6 +1068,7 @@ function drawHelpOverlay() {
     ['🚢 Escort', 'Hold station near + low off the icebreaker Sisu'],
     ['🌌 Aurora night', 'Night rings; floodlit strip and landing lights'],
     ['📸 Photo survey', 'Frame each beluga pod near, low and slow to shoot'],
+    ['🧊 Calving rescue', 'Lead the drift, drop rafts (X) between calving waves'],
     ['Stall', 'Too slow = nose drops. Lower the nose, add power'],
   ];
   rows.forEach(([key, desc], i) => {
@@ -1192,6 +1250,24 @@ function stageShot(name) {
     });
     G.score = 566; G.elapsed = 196;
     radio('Beluga Bay: Pod 2 is spouting in the channel — hold her steady, camera tracking!', 30);
+  } else if (name === 'calving') {
+    startCalving();
+    G.shotScene = true; G.frozen = true;
+    // Berg mid-calve off the wall, wave ring racing south, one researcher
+    // rafted, a raft under canopy over the next swimmer, sight on the drift.
+    G.calving.waveAge = 4.1; G.calving.calvings = 2;
+    G.calving.survivors[0].saved = true; G.calving.survivors[0].raftDist = 31;
+    G.calving.raftsLeft = 4; G.calving.bestRaft = 31;
+    G.calving.rafts = [{ x: 240, y: 4020, z: 155, vx: 6, vy: 9, vz: -7, canopy: true, landed: false, age: 5 }];
+    const px = -420, py = 3520;
+    Object.assign(G.flight, {
+      x: px, y: py, z: 238,
+      heading: headingTo(px, py, CALVING_FRONT_SHOT.x, CALVING_FRONT_SHOT.y) - 7,
+      pitch: 1, roll: -10, speed: 44, throttle: 0.58,
+      onGround: false, airborneOnce: true, fuel: 70, flaps: 1,
+    });
+    G.score = 824; G.elapsed = 188;
+    radio('Coast watch: she calved! Wave is running — raft Tomas before it shoves him south!', 30);
   } else if (name === 'rescue') {
     startRescue();
     G.shotScene = true; G.frozen = true;
@@ -1233,6 +1309,10 @@ function stageShot(name) {
   }
   if (G.mode === 'cargo')
     G.dropSight = { x: G.cargoTarget.x - 64, y: G.cargoTarget.y - 30 };
+  if (G.mode === 'calving' && G.calving && currentSurvivor(G.calving)) {
+    const s = currentSurvivor(G.calving);
+    G.dropSight = { x: s.x - 40, y: s.y - 55 };
+  }
   void home; void kitti;
 }
 
@@ -1278,10 +1358,11 @@ window.__game = {
   get rescue() { return G.rescue; },
   get cargoTarget() { return G.cargoTarget; },
   get survey() { return G.survey; },
+  get calving() { return G.calving; },
   get destStation() { return G.destStation; },
   legs: LEGS.length, stations: STATIONS.length, achievements: ACHIEVEMENTS.length,
   contracts: G.contracts,
-  startLeg, startRescue, startCargo, startSlalom, startSurvey, dropCrate,
+  startLeg, startRescue, startCargo, startSlalom, startSurvey, startCalving, dropCrate, dropLifeRaft,
   state() {
     const f = G.flight;
     return {
@@ -1294,6 +1375,8 @@ window.__game = {
       rescuePhase: G.rescue ? G.rescue.phase : null, winch: G.rescue ? +G.rescue.winch.toFixed(2) : 0,
       surveyPhotos: G.survey ? G.survey.photos.length : 0,
       surveyMeter: G.survey ? +G.survey.meter.toFixed(2) : 0,
+      calvingSaved: G.calving ? savedCount(G.calving) : 0,
+      raftsLeft: G.calving ? G.calving.raftsLeft : 0,
       cratesLeft: G.cratesLeft, bestCrate: G.bestCrate === null ? null : Math.round(G.bestCrate),
       result: G.result ? { success: G.result.success, grade: G.result.grade, stars: G.result.stars } : null,
       credits: G.save.credits,
