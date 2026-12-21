@@ -16,6 +16,7 @@ import {
   auroraRibbonPoint, NAMED_LANDMARKS, WHALE_PODS, whalePodPositions,
 } from './expeditions.js';
 import { SURVEY_PODS } from './survey.js';
+import { CALVING_FRONT, waveRadius, calvingStrain } from './calving.js';
 
 // ---- camera ---------------------------------------------------------------
 export function makeCamera(G, W, H) {
@@ -899,6 +900,7 @@ export function drawScene(ctx, G, W, H) {
   drawStormFrontWall(ctx, G, cam);
   drawIcebreakerShip(ctx, G, cam);
   drawWhalePods(ctx, G, cam);
+  drawGlacierCalving(ctx, G, cam);
   drawClouds(ctx, G, cam);
   drawTrafficAndBirds(ctx, G, cam);
   drawStationAndLandmarkLabels(ctx, G, cam);
@@ -913,12 +915,200 @@ export function drawScene(ctx, G, W, H) {
   if (G.mode === 'survey' && G.survey) drawSurveyPods(ctx, G, cam);
   if (G.rescue && G.rescue.phase !== 'done') drawSurvivor(ctx, G, cam);
   if (G.cargoCrates) for (const crate of G.cargoCrates) drawFallingCrate(ctx, cam, crate);
-  if (G.dropSight && G.mode === 'cargo') drawDropSight(ctx, cam, G.dropSight, G.time);
+  if (G.dropSight && (G.mode === 'cargo' || G.mode === 'calving')) drawDropSight(ctx, cam, G.dropSight, G.time);
   drawParticles(ctx, G, cam);
 
   if (G.screen === 'flight' || G.shotScene) drawAircraft(ctx, G, W, H);
   drawWeatherOverlay(ctx, G, W, H);
   return cam;
+}
+
+// 🧊 The calving glacier front: a jagged blue ice wall across the north,
+// seracs on top, crevasse stripes down the face, a berg mid-calve with
+// spray at its foot, foam wave rings racing south, and the three swimmers
+// (orange rings, green once rafted) with rafts falling under canopy.
+function drawGlacierCalving(ctx, G, cam) {
+  if (G.mode !== 'calving' || !G.calving) return;
+  const cal = G.calving;
+  const quad = (pts, fill) => {
+    if (pts.some((pt) => !pt)) return;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    pts.forEach((pt, i) => i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y));
+    ctx.closePath(); ctx.fill();
+  };
+  const frontY = (x) => CALVING_FRONT.y + 150 * Math.sin(x * 0.0011 + 1.3) + 70 * Math.sin(x * 0.0037);
+  const topH = (x) => 250 + hash2(Math.round(x / 300), 7.7) * 130;
+  // Ice wall face + snow cap, segment by segment west to east.
+  for (let x = -2800; x < 3600; x += 300) {
+    const x2 = x + 300, y1 = frontY(x), y2 = frontY(x2), h1 = topH(x), h2 = topH(x2);
+    const shade = 0.82 + hash2(x / 300, 3.1) * 0.30;
+    quad([projectPoint(cam, x, y1, 0), projectPoint(cam, x2, y2, 0),
+          projectPoint(cam, x2, y2, h2), projectPoint(cam, x, y1, h1)],
+         shadeCss('#bfe3f2', shade));
+    quad([projectPoint(cam, x, y1, h1), projectPoint(cam, x2, y2, h2),
+          projectPoint(cam, x2, y2 + 1100, h2 + 90), projectPoint(cam, x, y1 + 1100, h1 + 90)],
+         shadeCss('#eef7fb', shade));
+    // Crevasse stripe + serac tooth on the skyline.
+    const cxm = x + 90 + hash2(x / 300, 9.2) * 120;
+    const cTop = projectPoint(cam, cxm, frontY(cxm), topH(cxm) - 18);
+    const cBot = projectPoint(cam, cxm + 26, frontY(cxm), 26);
+    if (cTop && cBot) {
+      ctx.strokeStyle = 'rgba(38,110,150,0.55)';
+      ctx.lineWidth = clamp(cTop.scale * 7, 1.6, 7);
+      ctx.beginPath(); ctx.moveTo(cTop.x, cTop.y); ctx.lineTo(cBot.x, cBot.y); ctx.stroke();
+    }
+    const mx = x + 150;
+    quad([projectPoint(cam, mx - 70, frontY(mx), topH(mx) - 6),
+          projectPoint(cam, mx + 70, frontY(mx), topH(mx) - 6),
+          projectPoint(cam, mx, frontY(mx) + 60, topH(mx) + 74)],
+         shadeCss('#dff2fa', shade));
+  }
+  // Crack glow along the front as the next calving strains.
+  const strain = calvingStrain(cal);
+  if (strain > 0.05) {
+    ctx.strokeStyle = `rgba(255,120,60,${0.25 + strain * 0.6})`;
+    ctx.lineWidth = 2 + strain * 3.5;
+    ctx.beginPath();
+    let started = false;
+    for (let x = -900; x <= 1700; x += 130) {
+      const pt = projectPoint(cam, x, frontY(x) - 14, topH(x) - 42 - hash2(x, 5.5) * 60);
+      if (!pt) { started = false; continue; }
+      if (!started) { ctx.moveTo(pt.x, pt.y); started = true; } else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.stroke();
+  }
+  // The berg mid-calve: a blue block toppling off the wall into spray.
+  if (cal.waveAge < 7) {
+    const t = cal.waveAge / 7, fall = t * t;
+    const bx = CALVING_FRONT.x, by = frontY(bx) - 60 - fall * 190;
+    const bz = 215 - fall * 185, bw = 300 + fall * 170, bh = 300 - fall * 120;
+    quad([projectPoint(cam, bx - bw / 2, by, bz), projectPoint(cam, bx + bw / 2, by, bz),
+          projectPoint(cam, bx + bw / 2 - fall * 60, by, bz + bh),
+          projectPoint(cam, bx - bw / 2 - fall * 60, by, bz + bh)], '#5fb6e0');
+    quad([projectPoint(cam, bx - bw / 2 - fall * 60, by, bz + bh),
+          projectPoint(cam, bx + bw / 2 - fall * 60, by, bz + bh),
+          projectPoint(cam, bx + bw / 2 - fall * 60, by + 150, bz + bh + 36),
+          projectPoint(cam, bx - bw / 2 - fall * 60, by + 150, bz + bh + 36)], '#e8f6fc');
+    const foot = projectPoint(cam, bx, by - 40, 4);
+    if (foot) {
+      ctx.fillStyle = `rgba(245,251,253,${0.35 + fall * 0.5})`;
+      ctx.beginPath();
+      ctx.ellipse(foot.x, foot.y, clamp(foot.scale * (90 + fall * 240), 8, 190),
+                  clamp(foot.scale * (26 + fall * 70), 3, 56), 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 9; i++) {
+        const sx = foot.x + (hash2(i, cal.calvings) - 0.5) * foot.scale * 340 * (0.4 + fall);
+        const sy = foot.y - hash2(i, 4.4) * foot.scale * 130 * fall;
+        ctx.beginPath();
+        ctx.arc(sx, sy, clamp(foot.scale * (7 + i * 2.2), 2, 22), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  // Foam wave rings racing south off the front.
+  const wr = waveRadius(cal);
+  if (wr !== Infinity) {
+    for (const [off, alpha, lw] of [[0, 0.95, 9], [95, 0.65, 6.5], [200, 0.42, 5]]) {
+      const r = wr - off;
+      if (r < 60) continue;
+      ctx.strokeStyle = `rgba(248,253,255,${alpha})`;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      let started = false;
+      for (let k = 0; k <= 44; k++) {
+        const a = (k / 44) * Math.PI;
+        const pt = projectPoint(cam, CALVING_FRONT.x + Math.cos(a) * r,
+                                CALVING_FRONT.y - Math.sin(a) * r, 3);
+        if (!pt) { started = false; continue; }
+        if (!started) { ctx.moveTo(pt.x, pt.y); started = true; } else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+    }
+  }
+  // Swimmers: pulsing orange ring + waving figure, green raft once saved.
+  for (const s of cal.survivors) {
+    const bob = Math.sin(s.bobPhase) * 1.6;
+    const base = projectPoint(cam, s.x, s.y, 2 + bob);
+    if (!base) continue;
+    const pulse = 1 + Math.sin(G.time * 3.4 + s.bobPhase) * 0.08;
+    ctx.strokeStyle = s.saved ? 'rgba(47,158,99,0.95)' : 'rgba(255,122,40,0.95)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    let started = false;
+    for (let k = 0; k <= 32; k++) {
+      const a = (k / 32) * Math.PI * 2;
+      const pt = projectPoint(cam, s.x + Math.cos(a) * 72 * pulse, s.y + Math.sin(a) * 72 * pulse, 2.5);
+      if (!pt) { started = false; continue; }
+      if (!started) { ctx.moveTo(pt.x, pt.y); started = true; } else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.stroke();
+    const sc = clamp(base.scale, 0.05, 2.6);
+    ctx.fillStyle = s.saved ? '#2f9e63' : '#e8641c'; // raft / life ring
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y, 30 * sc, 10 * sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#173a4d'; ctx.lineWidth = Math.max(1.8, sc * 3.4); ctx.lineCap = 'round';
+    const waveArm = Math.sin(G.time * 7 + s.bobPhase) * 9 * sc;
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y - 4 * sc); ctx.lineTo(base.x, base.y - 30 * sc);
+    ctx.moveTo(base.x, base.y - 26 * sc); ctx.lineTo(base.x + 17 * sc, base.y - 44 * sc + waveArm);
+    ctx.moveTo(base.x, base.y - 26 * sc); ctx.lineTo(base.x - 15 * sc, base.y - 14 * sc);
+    ctx.stroke();
+    ctx.fillStyle = '#f2c79b';
+    ctx.beginPath(); ctx.arc(base.x, base.y - 37 * sc, 7.5 * sc, 0, Math.PI * 2); ctx.fill();
+    if (base.depth < 4600) {
+      const label = s.saved ? `✓ ${s.short} RAFTED` : `🆘 ${s.short} IN THE WATER`;
+      ctx.font = '800 14px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const wLabel = ctx.measureText(label).width + 22;
+      const ly = base.y - 74 * sc - 16;
+      ctx.fillStyle = s.saved ? 'rgba(47,158,99,0.92)' : 'rgba(198,59,42,0.92)';
+      ctx.beginPath(); ctx.roundRect(base.x - wLabel / 2, ly - 13, wLabel, 26, 8); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(label, base.x, ly + 1);
+    }
+  }
+  // Rafts under canopy (and landed rafts bobbing orange on the water).
+  for (const raft of cal.rafts) {
+    const pt = projectPoint(cam, raft.x, raft.y, raft.z);
+    if (!pt) continue;
+    const sc = clamp(pt.scale * 8, 3.5, 38);
+    if (!raft.landed && raft.canopy) {
+      ctx.fillStyle = '#e8641c';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y - sc * 1.8, sc * 1.45, Math.PI, 0);
+      ctx.quadraticCurveTo(pt.x, pt.y - sc * 1.3, pt.x - sc * 1.45, pt.y - sc * 1.8);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(pt.x, pt.y - sc * 1.8, sc * 0.62, Math.PI, 0); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(40,55,68,0.85)'; ctx.lineWidth = 1.5;
+      for (const side of [-1, 0, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(pt.x + side * sc * 1.3, pt.y - sc * 1.78);
+        ctx.lineTo(pt.x, pt.y - sc * 0.35);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = '#ff7a28';
+    ctx.beginPath();
+    ctx.ellipse(pt.x, pt.y, sc * 1.05, sc * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#a8430f'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(pt.x, pt.y, sc * 0.62, sc * 0.24, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Front label.
+  const gate = projectPoint(cam, CALVING_FRONT.x, CALVING_FRONT.y, 430);
+  if (gate && gate.x > 90 && gate.x < cam.W - 90 && gate.y > 50 && gate.y < cam.H - 180) {
+    ctx.font = '800 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const label = '🧊 GLACIER GATE — CALVING FRONT';
+    const wLabel = ctx.measureText(label).width + 24;
+    ctx.fillStyle = 'rgba(13,90,115,0.9)';
+    ctx.beginPath(); ctx.roundRect(gate.x - wLabel / 2, gate.y - 15, wLabel, 30, 9); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, gate.x, gate.y + 1);
+  }
 }
 
 // 📸 Photo-survey markers: a pulsing gold ring on the water round the next
