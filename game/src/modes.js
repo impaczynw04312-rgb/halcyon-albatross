@@ -152,6 +152,8 @@ export const ACHIEVEMENTS = [
   { id: 'front-runner', name: 'Front Runner', desc: 'Cross the storm front and land at Southlight' },
   { id: 'sisu-escort', name: 'Sisu\'s Wingman', desc: 'Complete the icebreaker escort and land home' },
   { id: 'aurora-pilot', name: 'Aurora Pilot', desc: 'Fly the aurora night leg home under the lights' },
+  { id: 'whale-whisperer', name: 'Whale Whisperer', desc: 'Photograph all three beluga pods and land the film home' },
+  { id: 'cover-shot', name: 'Cover Shot', desc: 'Take a beluga photograph scoring 90 or better' },
 ];
 
 // ---- radio script ----------------------------------------------------------
@@ -180,6 +182,9 @@ export const RADIO_EVENTS = {
   escortStart: 'Sisu: Albatross, good to see you. Hold station off my bow while we break the channel.',
   escortDone: 'Sisu: channel is open, escort complete. Horn salute, Albatross!',
   auroraStart: 'Aurora Observatory: KP is climbing, the sky is dancing. Strip lights on at Halcyon.',
+  surveyStart: 'Beluga Bay: three pods are up and spouting. Camera is loaded — low, slow, and frame them gentle.',
+  surveyPhoto: 'Beluga Bay: shutter heard from here! That pod is counted. Next pod on your chart.',
+  surveyDone: 'Beluga Bay: all three pods photographed. Bring the film home to Port Halcyon.',
 };
 export const gradeForScore = (score, maxScore) => {
   const r = maxScore > 0 ? score / maxScore : 0;
