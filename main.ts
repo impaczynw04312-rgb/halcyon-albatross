@@ -5,7 +5,9 @@
 // research stations, with campaign legs, winch rescue, cargo drops, a gate slalom, a
 // beluga photo survey (frame three whale pods in the camera viewfinder) and three
 // expedition sorties: a lightning storm-front crossing, an icebreaker escort and an
-// aurora night leg to a floodlit strip.
+// aurora night leg to a floodlit strip, and a glacier calving rescue
+// (bergs calve off the ice wall on a 40-second clock, waves shove three swimmers, life
+// rafts dropped under canopy raft them).
 // This program copies game/ and screenshots/ from beside this file to /output and writes
 // /output/dossier.json — the summary the judge reads — with the vendored make.fun library,
 // refusing up front anything the scorer's caps would refuse.
