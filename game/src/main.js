@@ -1,10 +1,10 @@
 // main.js — Halcyon Albatross: The Glacier Rescue Run. Game state, screens
 // (title / season chart / contracts & hangar / logbook / flight / results),
 // input (keyboard + mouse steering), sortie setup and scoring for the
-// campaign, winch rescue, cargo drop, gate slalom and the three expedition
-// sorties (storm-front crossing, icebreaker escort, aurora night leg),
-// persistence, radio, achievements and the screenshot staging hooks
-// (?shot=cover|storm|escort|aurora|rescue|cargo|chart).
+// campaign, winch rescue, cargo drop, gate slalom, the beluga photo survey
+// and the three expedition sorties (storm-front crossing, icebreaker
+// escort, aurora night leg), persistence, radio, achievements and the
+// screenshot staging hooks (?shot=cover|rescue|survey|escort|storm|aurora|cargo|chart).
 import { clamp, lerp, fmtClock, fmtDist, fmtInt, pad3, roundedPanel, drawText, textWithShadow, headingTo, dist2d, DEG } from './util.js';
 import { STATIONS, stationById, runwayFrame, groundHeight, onRunway, RUNWAY_LENGTH } from './world.js';
 import { createFlightState, stepFlight, gradeLanding, predictCargoImpact, GEAR_HEIGHT } from './flight.js';
@@ -17,10 +17,11 @@ import {
   createIcebreakerEscort, stepIcebreakerEscort, stormTurbulenceAt, stormFrontDepth,
   lightningFlashAt,
 } from './expeditions.js';
+import { SURVEY_PODS, SURVEY_PAR, createSurvey, currentPod, stepSurvey, photoGrade } from './survey.js';
 import { drawScene } from './render.js';
 import {
   drawButton, drawInstrumentPanel, drawCompassAndTapes, drawMinimap, drawObjectiveCard,
-  drawModeCard, drawWarningsAndTicker, drawChart, INK, PAPER, ACCENT, TEAL,
+  drawModeCard, drawWarningsAndTicker, drawChart, drawSurveyViewfinder, INK, PAPER, ACCENT, TEAL,
 } from './hud.js';
 import * as sfx from './audio.js';
 
@@ -63,7 +64,7 @@ const G = {
   rings: null, ringIndex: 0, chain: 0, bestChain: 0,
   gates: null, gateIndex: 0, lastSplit: null,
   rescue: null, cargoTarget: null, cargoCrates: [], cratesLeft: 0, bestCrate: null, dropSight: null,
-  escort: null, turbulence: 0, stormCrossed: false, stormAnnounced: false, thunderSlot: -1,
+  escort: null, survey: null, turbulence: 0, stormCrossed: false, stormAnnounced: false, thunderSlot: -1,
   originStation: null, destStation: null, weather: 'clear', weatherLabel: '',
   wind: { x: 0, y: 0, fromDeg: 0, speed: 0 },
   score: 0, elapsed: 0, par: 0, maxScore: 3000, components: [],
@@ -151,7 +152,7 @@ function resetSortieCommon(mode, origin, dest, weatherKey, par) {
   G.score = 0; G.components = []; G.elapsed = 0; G.par = par;
   G.chain = 0; G.bestChain = 0; G.ringIndex = 0; G.gateIndex = 0;
   G.rings = null; G.gates = null; G.rescue = null; G.cargoCrates = [];
-  G.escort = null; G.turbulence = 0; G.stormCrossed = false; G.stormAnnounced = false;
+  G.escort = null; G.survey = null; G.turbulence = 0; G.stormCrossed = false; G.stormAnnounced = false;
   G.dropSight = null; G.lastSplit = null; G.result = null; G.finishTimer = -1;
   G.landingGrade = null; G.touchdownCount = 0; G.contract = null;
   G.paused = false; G.helpOpen = false; G.frozen = false; G.shotScene = false;
@@ -196,6 +197,14 @@ function startSlalom() {
   G.maxScore = 10 * 190 + 1000 + 700;
   G.objectiveTitle = 'GATE SLALOM';
   radio('Port Halcyon: slalom course is set. Clock starts at take-off, stops on landing.', 7);
+}
+function startSurvey() {
+  const home = stationById('halcyon');
+  resetSortieCommon('survey', home, home, 'clear', SURVEY_PAR);
+  G.survey = createSurvey();
+  G.maxScore = 3 * 600 + 1000 + 600;
+  G.objectiveTitle = '📸 BELUGA PHOTO SURVEY';
+  radio(RADIO_EVENTS.surveyStart, 7);
 }
 // ---- expedition sorties -------------------------------------------------------
 function startStormFrontCrossing() {
@@ -403,6 +412,18 @@ function updateCrates(dt) {
   }
 }
 
+// 📸 Beluga Photo Survey: track each pod in the camera zone until the
+// shutter fires, score the photograph, then send the pilot to the next pod.
+function updateSurvey(dt) {
+  if (G.mode !== 'survey' || !G.survey) return;
+  const event = stepSurvey(G.survey, G.flight, dt, G.time);
+  if (!event) return;
+  addScore(event.points, `Photo: ${event.pod.name} (${event.score} ${photoGrade(event.score).toLowerCase()})`);
+  sfx.playCameraShutter();
+  if (event.score >= 90) unlock('cover-shot');
+  spawnParticles(event.pod.cx, event.pod.cy, 26, 24, 'rgba(255,255,255,A)', 4.5, 90, 3, 1.2);
+  radio(event.done ? RADIO_EVENTS.surveyDone : RADIO_EVENTS.surveyPhoto, 6);
+}
 // Expedition per-frame logic: storm turbulence + thunder, the moving
 // icebreaker and her escort meter.
 function updateExpeditions(dt) {
@@ -453,6 +474,10 @@ function currentTarget() {
     return { x: G.rescue.x, y: G.rescue.y, z: 10, label: 'Survivor floe' };
   if (G.mode === 'cargo' && G.cratesLeft > 0)
     return { x: G.cargoTarget.x, y: G.cargoTarget.y, z: 4, label: 'Bullseye' };
+  if (G.mode === 'survey' && G.survey && currentPod(G.survey)) {
+    const pod = currentPod(G.survey);
+    return { x: pod.cx, y: pod.cy, z: 30, label: `🐋 ${pod.short} ${pod.name}` };
+  }
   if (G.mode === 'escort' && G.escort && G.escort.phase === 'escort')
     return { x: G.escort.ship.x, y: G.escort.ship.y, z: 60, label: 'Icebreaker Sisu' };
   if (G.destStation) {
@@ -484,6 +509,7 @@ function finishSortie(success, note) {
     if (G.mode === 'storm') unlock('front-runner');
     if (G.mode === 'escort') unlock('sisu-escort');
     if (G.mode === 'aurora') unlock('aurora-pilot');
+    if (G.mode === 'survey') unlock('whale-whisperer');
   }
   const grade = success ? gradeForScore(G.score, G.maxScore) : '—';
   const stars = success ? starsForGrade(grade) : 0;
@@ -520,7 +546,7 @@ function finishSortie(success, note) {
     : G.mode === 'contract' ? `Contract: ${G.originStation.name} → ${G.destStation.name}`
     : { rescue: 'Winch rescue', cargo: 'Cargo drop', slalom: 'Gate slalom',
         storm: '⚡ Storm-front crossing', escort: '🚢 Icebreaker escort',
-        aurora: '🌌 Aurora night leg' }[G.mode];
+        aurora: '🌌 Aurora night leg', survey: '📸 Beluga photo survey' }[G.mode];
   G.save.logbook.unshift({
     when: new Date().toISOString().slice(0, 10), route: routeLabel,
     score: G.score, grade, time: Math.round(G.elapsed), success,
@@ -542,7 +568,8 @@ function checkSortieComplete() {
     G.mode === 'rescue' ? (G.rescue && G.rescue.phase === 'return') :
     G.mode === 'cargo' ? G.cratesLeft === 0 && G.cargoCrates.every((c) => c.landed) :
     G.mode === 'slalom' ? G.gateIndex >= 10 :
-    G.mode === 'escort' ? (G.escort && G.escort.phase === 'return') : true;
+    G.mode === 'escort' ? (G.escort && G.escort.phase === 'return') :
+    G.mode === 'survey' ? (G.survey && G.survey.photos.length >= SURVEY_PODS.length) : true;
   if (objectivesDone && onRunway(dest, f.x, f.y, 60)) {
     if (G.mode === 'rescue') G.rescue.phase = 'done';
     finishSortie(true, null);
@@ -602,6 +629,7 @@ function handleButton(id) {
   else if (id === 'start-rescue') startRescue();
   else if (id === 'start-cargo') startCargo();
   else if (id === 'start-slalom') startSlalom();
+  else if (id === 'start-survey') startSurvey();
   else if (id === 'start-storm') startStormFrontCrossing();
   else if (id === 'start-escort') startIcebreakerEscort();
   else if (id === 'start-aurora') startAuroraNightLeg();
@@ -621,6 +649,7 @@ function restartSortie() {
   else if (G.mode === 'rescue') startRescue();
   else if (G.mode === 'cargo') startCargo();
   else if (G.mode === 'slalom') startSlalom();
+  else if (G.mode === 'survey') startSurvey();
   else if (G.mode === 'storm') startStormFrontCrossing();
   else if (G.mode === 'escort') startIcebreakerEscort();
   else if (G.mode === 'aurora') startAuroraNightLeg();
@@ -697,6 +726,7 @@ function updateFlight(dt) {
   }
   updateRescue(dt);
   updateCrates(dt);
+  updateSurvey(dt);
   checkSortieComplete();
   // Exhaust puffs and snow spray sell the speed.
   if (f.engineOn && f.throttle > 0.25 && Math.random() < dt * 22) {
@@ -751,6 +781,10 @@ function buildObjectiveLines() {
     lines.push(G.cratesLeft > 0 ? 'Put the ✕ sight on the bullseye, press X' : 'Land at Port Halcyon to finish');
   } else if (G.mode === 'slalom') {
     lines.push(G.gateIndex < 10 ? 'Stay low through the pylons' : 'Land at Port Halcyon — stop the clock!');
+  } else if (G.mode === 'survey') {
+    lines.push(G.survey && G.survey.photos.length >= SURVEY_PODS.length
+      ? 'Film full — land at Port Halcyon'
+      : 'Frame the beluga pod: near, low, slow');
   } else if (G.mode === 'storm') {
     lines.push(G.rings && G.ringIndex < G.rings.length
       ? 'Thread rings through the lightning'
@@ -787,7 +821,7 @@ function updateBackdrop(dt) {
   f.pitch = 3 + Math.sin(G.time * 0.35 + 1) * 2.4;
   f.speed = 56; f.throttle = 0.72; f.onGround = false; f.flaps = 0;
   G.weather = 'clear';
-  G.rings = null; G.gates = null; G.rescue = null; G.dropSight = null; G.escort = null;
+  G.rings = null; G.gates = null; G.rescue = null; G.dropSight = null; G.escort = null; G.survey = null;
   G.originStation = home; G.destStation = stationById('kittiwake');
   if (Math.random() < dt * 16) {
     const h = f.heading * DEG;
@@ -823,7 +857,7 @@ function drawTitleScreen() {
       ['start-rescue', '🪝  WINCH RESCUE', false],
       ['start-cargo', '📦  CARGO DROP', false],
       ['start-slalom', '🏁  GATE SLALOM', false],
-      ['to-help', '❓  HOW TO FLY', false],
+      ['start-survey', '📸  BELUGA PHOTO SURVEY', false],
     ],
     [
       ['start-storm', '⚡  STORM-FRONT CROSSING', false],
@@ -831,6 +865,7 @@ function drawTitleScreen() {
       ['start-aurora', '🌌  AURORA NIGHT LEG', false],
       ['to-office', '📋  CONTRACTS & HANGAR', false],
       ['to-logbook', '📖  LOGBOOK & MEDALS', false],
+      ['to-help', '❓  HOW TO FLY', false],
     ],
   ];
   columns.forEach((items, col) => {
@@ -944,10 +979,10 @@ function drawLogbookScreen() {
   drawText(ctx, `MEDALS ${G.save.achievements.length}/${ACHIEVEMENTS.length}`, rightX + 18, 110, 16, INK, 'left', 800);
   ACHIEVEMENTS.forEach((ach, i) => {
     const col = i % 2, row = Math.floor(i / 2);
-    const x = rightX + 18 + col * (colW / 2), y = 142 + row * 44;
+    const x = rightX + 18 + col * (colW / 2), y = 140 + row * 36;
     const got = G.save.achievements.includes(ach.id);
     drawText(ctx, `${got ? '🏆' : '☆'} ${ach.name}`, x, y, 14, got ? INK : '#93a5b1', 'left', 800);
-    drawText(ctx, ach.desc, x + 24, y + 18, 11.5, got ? '#4a6272' : '#aebec9', 'left', 600);
+    drawText(ctx, ach.desc, x + 24, y + 16, 11, got ? '#4a6272' : '#aebec9', 'left', 600);
   });
   drawButton(ctx, G, 'to-title', 24, H - 66, 150, 46, '← TITLE', { size: 16 });
 }
@@ -975,10 +1010,11 @@ function drawHelpOverlay() {
     ['⚡ Storm front', 'Ride the turbulence, thread rings through lightning'],
     ['🚢 Escort', 'Hold station near + low off the icebreaker Sisu'],
     ['🌌 Aurora night', 'Night rings; floodlit strip and landing lights'],
+    ['📸 Photo survey', 'Frame each beluga pod near, low and slow to shoot'],
     ['Stall', 'Too slow = nose drops. Lower the nose, add power'],
   ];
   rows.forEach(([key, desc], i) => {
-    const ry = y + 78 + i * 28;
+    const ry = y + 74 + i * 26;
     if (key) drawText(ctx, key, x + 34, ry, 15, ACCENT, 'left', 800);
     drawText(ctx, desc, x + 300, ry, 15, INK, 'left', 600);
   });
@@ -1053,6 +1089,7 @@ function drawFlightScreen() {
   drawCompassAndTapes(ctx, G, W, H);
   const cardBottom = drawObjectiveCard(ctx, G, W, H);
   drawModeCard(ctx, G, W, H, cardBottom);
+  drawSurveyViewfinder(ctx, G, W, H);
   drawMinimap(ctx, G, W, H);
   drawWarningsAndTicker(ctx, G, W, H);
   drawInstrumentPanel(ctx, G, W, H);
@@ -1081,11 +1118,11 @@ function stageShot(name) {
     const ring = G.rings[G.rings.length - 1];
     G.ringIndex = G.rings.length - 1; G.chain = 5; G.bestChain = 5;
     G.rings.forEach((r, i) => { if (i < G.ringIndex) r.passed = true; });
-    const px = ring.x - 170, py = ring.y - 470;
+    const px = ring.x - 200, py = ring.y - 455;
     Object.assign(G.flight, {
-      x: px, y: py, z: ring.z + 12,
-      heading: headingTo(px, py, ring.x, ring.y) + 15,
-      pitch: 2, roll: -14, speed: 56, throttle: 0.72,
+      x: px, y: py, z: ring.z + 10,
+      heading: headingTo(px, py, ring.x, ring.y) + 10,
+      pitch: 2, roll: -12, speed: 56, throttle: 0.72,
       onGround: false, airborneOnce: true, fuel: 68, flaps: 0,
     });
     G.score = 2610; G.elapsed = 171;
@@ -1136,6 +1173,25 @@ function stageShot(name) {
     });
     G.score = 2980; G.elapsed = 214;
     radio('Port Halcyon: aurora is dancing, strip floodlit, final ring ahead. Welcome home.', 30);
+  } else if (name === 'survey') {
+    startSurvey();
+    G.shotScene = true; G.frozen = true;
+    // Pod 2 in frame over bright teal water, one photograph already in the
+    // camera, tracking meter nearly full — viewfinder, pod ring, photo card.
+    G.survey.photos = [{ pod: SURVEY_PODS[0].name, score: 92, points: 566 }];
+    G.survey.podIndex = 1; G.survey.meter = 0.74; G.survey.bestPhoto = 92;
+    G.survey.inZone = true; G.survey.quality = 0.86; G.survey.dist = 512;
+    G.survey.flashUntil = -0.05; // print card visible, shutter flash already faded
+    const pod = SURVEY_PODS[1];
+    const px = pod.cx - 390, py = pod.cy - 440;
+    Object.assign(G.flight, {
+      x: px, y: py, z: 185,
+      heading: headingTo(px, py, pod.cx, pod.cy) - 15,
+      pitch: 1, roll: -9, speed: 42, throttle: 0.55,
+      onGround: false, airborneOnce: true, fuel: 72, flaps: 1,
+    });
+    G.score = 566; G.elapsed = 196;
+    radio('Beluga Bay: Pod 2 is spouting in the channel — hold her steady, camera tracking!', 30);
   } else if (name === 'rescue') {
     startRescue();
     G.shotScene = true; G.frozen = true;
@@ -1221,10 +1277,11 @@ window.__game = {
   get gates() { return G.gates; },
   get rescue() { return G.rescue; },
   get cargoTarget() { return G.cargoTarget; },
+  get survey() { return G.survey; },
   get destStation() { return G.destStation; },
   legs: LEGS.length, stations: STATIONS.length, achievements: ACHIEVEMENTS.length,
   contracts: G.contracts,
-  startLeg, startRescue, startCargo, startSlalom, dropCrate,
+  startLeg, startRescue, startCargo, startSlalom, startSurvey, dropCrate,
   state() {
     const f = G.flight;
     return {
@@ -1235,6 +1292,8 @@ window.__game = {
       ringIndex: G.ringIndex, ringsPassed: G.rings ? G.rings.filter((r) => r.passed).length : 0,
       gateIndex: G.gateIndex, gatesPassed: G.gates ? G.gates.filter((g) => g.passed).length : 0,
       rescuePhase: G.rescue ? G.rescue.phase : null, winch: G.rescue ? +G.rescue.winch.toFixed(2) : 0,
+      surveyPhotos: G.survey ? G.survey.photos.length : 0,
+      surveyMeter: G.survey ? +G.survey.meter.toFixed(2) : 0,
       cratesLeft: G.cratesLeft, bestCrate: G.bestCrate === null ? null : Math.round(G.bestCrate),
       result: G.result ? { success: G.result.success, grade: G.result.grade, stars: G.result.stars } : null,
       credits: G.save.credits,
