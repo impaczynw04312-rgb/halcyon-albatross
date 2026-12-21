@@ -101,6 +101,13 @@ export function playShipHorn() {
   tone(98, 0.7, 'sawtooth', 0.13, 1.35);
   tone(147, 0.7, 'sawtooth', 0.08, 1.35);
 }
+// Beluga Photo Survey: mirror slap + shutter click, then a soft print chime.
+export function playCameraShutter() {
+  tone(2400, 0.05, 'square', 0.10);
+  tone(1500, 0.07, 'square', 0.09, 0.07);
+  tone(1046, 0.35, 'triangle', 0.10, 0.16);
+  tone(1568, 0.4, 'triangle', 0.08, 0.28);
+}
 export function playAuroraChime() {
   [659, 988, 1319, 1976].forEach((f, i) => tone(f, 0.9, 'sine', 0.07, i * 0.22));
 }
