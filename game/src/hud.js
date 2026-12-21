@@ -2,7 +2,8 @@
 // tape with destination bug, the six-gauge panel, route minimap (stations,
 // landmarks, the storm front, the icebreaker), objective and mode cards
 // (winch, cargo, slalom, contract, storm turbulence, escort meter, aurora
-// KP, beluga photo-survey viewfinder + photo card), warnings, radio
+// KP, beluga photo-survey viewfinder + photo card, glacier calving
+// countdown + raft card), warnings, radio
 // ticker and the big season chart. The HUD always
 // shows altitude, speed and heading, in every view.
 import { clamp, lerp, fmtClock, fmtDist, fmtInt, pad3, roundedPanel, drawText, wrapAngleDeg, DEG } from './util.js';
@@ -10,6 +11,7 @@ import { STATIONS, stationById, runwayFrame, groundHeight } from './world.js';
 import { projectPoint } from './render.js';
 import { STORM_FRONT, NAMED_LANDMARKS, auroraActivityAt } from './expeditions.js';
 import { SURVEY_PODS, PHOTO_ZONE, photoGrade } from './survey.js';
+import { nextCalvingIn, savedCount, calvingStrain, currentSurvivor } from './calving.js';
 
 const INK = '#12303f', PAPER = 'rgba(248,251,252,0.92)', ACCENT = '#e8641c', TEAL = '#14708a';
 
@@ -257,6 +259,13 @@ export function drawMinimap(ctx, G, W, H) {
       drawText(ctx, pod.short, mx(pod.cx), my(pod.cy) - 14, 9.5, '#ffffff', 'center', 800);
     });
   }
+  if (G.mode === 'calving' && G.calving) {
+    for (const s of G.calving.survivors) {
+      ctx.fillStyle = s.saved ? '#2f9e63' : '#ff8a3c';
+      ctx.beginPath(); ctx.arc(mx(s.x), my(s.y), 6, 0, Math.PI * 2); ctx.fill();
+      drawText(ctx, s.saved ? '✓' : '🧊', mx(s.x), my(s.y) + 0.5, 9, '#ffffff', 'center', 800);
+    }
+  }
   if (G.mode === 'cargo' && G.cargoTarget) {
     ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 2.4;
     ctx.beginPath(); ctx.arc(mx(G.cargoTarget.x), my(G.cargoTarget.y), 7, 0, Math.PI * 2); ctx.stroke();
@@ -447,6 +456,32 @@ export function drawModeCard(ctx, G, W, H, topY) {
       : s.photos.length ? `Last photo ${s.photos[s.photos.length - 1].score} · ${photoGrade(s.photos[s.photos.length - 1].score)}`
       : 'Hold the pod in frame to shoot',
       x + 14, topY + 118, 11.5, '#0d5a73', 'left', 700);
+    return topY + 10 + h;
+  }
+  if (G.mode === 'calving' && G.calving) {
+    const c = G.calving, h = 122;
+    const strain = calvingStrain(c);
+    roundedPanel(ctx, x, topY + 10, w, h, 12, 'rgba(232,248,252,0.96)', 'rgba(198,80,30,0.55)');
+    drawText(ctx, '🧊 CALVING RESCUE', x + 14, topY + 30, 15, '#a8430f', 'left', 800);
+    drawText(ctx, `${savedCount(c)}/3 RAFTED · ${c.raftsLeft} LEFT`, x + w - 14, topY + 30, 12.5, '#0d5a73', 'right', 800);
+    const swimmer = currentSurvivor(c);
+    drawText(ctx, swimmer
+      ? `${swimmer.short} drifting ${fmtDist(Math.hypot(G.flight.x - swimmer.x, G.flight.y - swimmer.y))} · lead the ✕ sight, drop X`
+      : 'All rafted — land at Port Halcyon',
+      x + 14, topY + 54, 13, INK, 'left', 700);
+    const chips = c.survivors.map((s) => [`${s.saved ? '✓' : '○'} ${s.short}`, s.saved]);
+    chips.forEach(([chipLabel, ok], i) => {
+      const cx = x + 14 + i * 98;
+      roundedPanel(ctx, cx, topY + 66, 92, 22, 7, ok ? '#2f9e63' : 'rgba(232,100,28,0.85)', null);
+      drawText(ctx, chipLabel, cx + 46, topY + 78, 10.5, '#ffffff', 'center', 800);
+    });
+    ctx.fillStyle = 'rgba(20,70,95,0.16)';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 96, w - 28, 12, 6); ctx.fill();
+    ctx.fillStyle = strain > 0.75 ? '#e23b2e' : strain > 0.35 ? '#f2b705' : '#1f8a9e';
+    ctx.beginPath(); ctx.roundRect(x + 14, topY + 96, (w - 28) * strain, 12, 6); ctx.fill();
+    drawText(ctx, strain > 0.75 ? `⚠ FRONT CRACKING — CALVING IN ${Math.ceil(nextCalvingIn(c))}s!`
+      : `Next calving in ${Math.ceil(nextCalvingIn(c))}s · wave shoves swimmers south`,
+      x + 14, topY + 118, 11.5, strain > 0.75 ? '#c63b2a' : '#0d5a73', 'left', 800);
     return topY + 10 + h;
   }
   if (G.contract && !G.contract.done) {
