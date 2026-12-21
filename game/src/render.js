@@ -15,6 +15,7 @@ import {
   STORM_FRONT, stormTurbulenceAt, lightningFlashAt, icebreakerWakePoints,
   auroraRibbonPoint, NAMED_LANDMARKS, WHALE_PODS, whalePodPositions,
 } from './expeditions.js';
+import { SURVEY_PODS } from './survey.js';
 
 // ---- camera ---------------------------------------------------------------
 export function makeCamera(G, W, H) {
@@ -791,7 +792,7 @@ function drawWhalePods(ctx, G, cam) {
       if (!whale.inWater || whale.surface < 0.25) continue;
       const p = projectPoint(cam, whale.x, whale.y, 1.5);
       if (!p || p.depth > 4600) continue;
-      const s = clamp(p.scale * 13, 2.5, 30);
+      const s = clamp(p.scale * (G.mode === 'survey' ? 19 : 13), 2.5, G.mode === 'survey' ? 44 : 30);
       ctx.fillStyle = 'rgba(246,250,252,0.95)'; // beluga white back
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, s, s * 0.34 * whale.surface + 1.5, 0, Math.PI, Math.PI * 2);
@@ -909,6 +910,7 @@ export function drawScene(ctx, G, W, H) {
   if (G.gates) G.gates.forEach((gate, i) => {
     drawGate(ctx, cam, gate, gate.passed ? 'passed' : i === G.gateIndex ? 'next' : 'todo', G.time);
   });
+  if (G.mode === 'survey' && G.survey) drawSurveyPods(ctx, G, cam);
   if (G.rescue && G.rescue.phase !== 'done') drawSurvivor(ctx, G, cam);
   if (G.cargoCrates) for (const crate of G.cargoCrates) drawFallingCrate(ctx, cam, crate);
   if (G.dropSight && G.mode === 'cargo') drawDropSight(ctx, cam, G.dropSight, G.time);
@@ -917,6 +919,39 @@ export function drawScene(ctx, G, W, H) {
   if (G.screen === 'flight' || G.shotScene) drawAircraft(ctx, G, W, H);
   drawWeatherOverlay(ctx, G, W, H);
   return cam;
+}
+
+// 📸 Photo-survey markers: a pulsing gold ring on the water round the next
+// beluga pod, green ticks over pods already photographed, big pod labels.
+function drawSurveyPods(ctx, G, cam) {
+  SURVEY_PODS.forEach((pod, i) => {
+    const done = i < G.survey.photos.length, next = i === G.survey.podIndex;
+    if (!done && !next) return;
+    const pulse = next ? 1 + Math.sin(G.time * 3.2) * 0.05 : 1;
+    for (const [rad, col, lw] of [[pod.r * 1.55 * pulse, next ? 'rgba(242,183,5,0.95)' : 'rgba(47,158,99,0.9)', 5],
+                                  [pod.r * 1.15 * pulse, 'rgba(255,255,255,0.75)', 2.5]]) {
+      ctx.strokeStyle = col; ctx.lineWidth = lw;
+      ctx.beginPath();
+      let started = false;
+      for (let k = 0; k <= 40; k++) {
+        const a = (k / 40) * Math.PI * 2;
+        const p = projectPoint(cam, pod.cx + Math.cos(a) * rad, pod.cy + Math.sin(a) * rad, 2.5);
+        if (!p) { started = false; continue; }
+        if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+    }
+    const p = projectPoint(cam, pod.cx, pod.cy, 120);
+    if (p && p.x > 80 && p.x < cam.W - 80 && p.y > 60 && p.y < cam.H - 170) {
+      const label = done ? `✓ ${pod.short} PHOTOGRAPHED` : `🐋 ${pod.short} · ${pod.name.toUpperCase()}`;
+      ctx.font = '800 15px system-ui, sans-serif';
+      const wLabel = ctx.measureText(label).width + 24;
+      ctx.fillStyle = done ? 'rgba(47,158,99,0.92)' : 'rgba(13,90,115,0.92)';
+      ctx.beginPath(); ctx.roundRect(p.x - wLabel / 2, p.y - 15, wLabel, 30, 9); ctx.fill();
+      ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(label, p.x, p.y + 1);
+    }
+  });
 }
 
 function drawAirfieldLights(ctx, G, cam) {
